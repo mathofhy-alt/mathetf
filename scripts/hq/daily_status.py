@@ -68,7 +68,9 @@ def solve():
     baked = lambda it: it['outname'] in comp or os.path.exists(os.path.join(work, it['outname'] + '.hml'))
     side = lambda it: it['outname'].startswith(('변형', '자체', '솔브시험'))
     drafted = [it for it in items if os.path.exists(os.path.join(GS, 'tools', f"content_{it['key']}.py")) and it.get('status') not in ('대체됨', '삭제')]
-    drafted_not_baked = [it['key'] for it in drafted if not baked(it) and not side(it)]
+    # [11/15] 「완료」는 등록까지 끝나 _work·comp 에 흔적이 없을 수 있다 — e2122~e2184 62장이 미굽기로 잘못 잡혔다.
+    done = lambda it: it.get('status') in ('완료', '원본복원불가_제외')
+    drafted_not_baked = [it['key'] for it in drafted if not baked(it) and not side(it) and not done(it)]
     side_not_baked = [it['key'] for it in drafted if not baked(it) and side(it)]
     waiting = [it['key'] for it in items if not os.path.exists(os.path.join(GS, 'tools', f"content_{it['key']}.py")) and it.get('status') == '대기']
     return {'상태': dict(status), '원고있음_미굽기': drafted_not_baked, '변형·자체_미굽기': side_not_baked, '원고없음_대기': waiting,
@@ -99,10 +101,26 @@ def google():
         return {'오류': str(e)[:150] + ' (토큰 만료면 대표 재로그인: python scripts/gsc/gsc.py)'}
 
 
+def suggestions(day):
+    """[11/12 대표] 건의사항 — 매일 보고에 항상. 전날 보고 뒤(어제 0시부터) 새 글 전부 + 아직 답 안 단 글 수."""
+    since = D.datetime.combine(day - D.timedelta(days=1), D.time(), KST).astimezone(D.timezone.utc).isoformat()
+    rows = get('suggestions', {'select': 'id,title,content,author_id,author_nickname,created_at,admin_replied_at', 'order': 'created_at.desc', 'limit': '300'})
+    ids = list({r['author_id'] for r in rows if r.get('author_id')})
+    prof = {}
+    for i in range(0, len(ids), 100):
+        for p in get('profiles', {'select': 'id,persona', 'id': 'in.(' + ','.join(ids[i:i + 100]) + ')'}): prof[p['id']] = p
+    kst = lambda t: D.datetime.fromisoformat(t.replace('Z', '+00:00')).astimezone(KST).strftime('%m-%d %H:%M')
+    new = [{'시각': kst(r['created_at']), '작성자': r.get('author_nickname'), '역할': (prof.get(r.get('author_id')) or {}).get('persona') or '미응답',
+            '제목': r['title'], '내용': (r.get('content') or '')[:300], '답변': '완료' if r.get('admin_replied_at') else '아직'}
+           for r in rows if r['created_at'] >= since]
+    open_ = [f"{kst(r['created_at'])} {r.get('author_nickname')}: {r['title']}" for r in rows if not r.get('admin_replied_at')]
+    return {'새글(어제부터)': new, '답변_안한_글_수': len(open_), '답변_안한_글': open_[:10]}
+
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--day'); ap.add_argument('--json'); a = ap.parse_args()
     day = D.date.fromisoformat(a.day) if a.day else D.datetime.now(KST).date()
-    out = {'날짜': str(day), '홈페이지': homepage(day), '솔브': solve(), '구글_색인': google()}
+    out = {'날짜': str(day), '홈페이지': homepage(day), '건의사항': suggestions(day), '솔브': solve(), '구글_색인': google()}
     s = json.dumps(out, ensure_ascii=False, indent=1)
     if a.json: open(a.json, 'w', encoding='utf-8').write(s)
     print(s)
