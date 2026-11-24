@@ -23,9 +23,9 @@ for line in open('.env.local', encoding='utf-8'):
 URL = env['NEXT_PUBLIC_SUPABASE_URL'].rstrip('/'); KEY = env['SUPABASE_SERVICE_ROLE_KEY']
 H = {'apikey': KEY, 'Authorization': 'Bearer ' + KEY}; HJ = {**H, 'Content-Type': 'application/json'}
 S = requests.Session(); S.verify = False
-GRADE_OF = {'공통수학1': '고1', '공통수학2': '고1', '대수': '고2', '미적분I': '고2', '확률과통계': '고2', '미적분II': '고3', '기하와벡터': '고3', '기하': '고2'}
+GRADE_OF = {'공통수학1': '고1', '공통수학2': '고1', '대수': '고2', '미적분I': '고2', '확률과통계': '고2', '미적분II': '고3', '기하와벡터': '고3', '기하': '고2', '수학II': '고2'}
 # 2022 '기하' 는 단원 목록(scratch_allowed_by_subject)이 따로 없다 — 사이트의 기하 문항(392개)이 기하와벡터 단원명을 쓴다.
-ALLOWED_FROM = {'기하': ('기하와벡터', set())}   # 10/7: 공간벡터는 2022 기하에도 있다(curriculum.ts '기하' 목록, 쎈 기하 06·07). 처음에 뺐다가 되돌림
+ALLOWED_FROM = {'기하': ('기하와벡터', set()), '수학II': ('미적분I', set())}   # [11/25] 수학II(2015) 단원 = 미적분I(2022) 단원 이름 그대로   # 10/7: 공간벡터는 2022 기하에도 있다(curriculum.ts '기하' 목록, 쎈 기하 06·07). 처음에 뺐다가 되돌림
 
 def req(method, path, tries=5, **kw):
     for t in range(tries):
@@ -309,6 +309,29 @@ def units():
             if ONLY and no != ONLY: continue
             out.append(dict(base=base, no=no, book=f'올림포스 고난도 {subject}', unit=f'{nn} {OLP_UNIT[uname]}', subject=subject, grade=GRADE_OF[subject],
                             steps=steps, n=sum(b - a + 1 for _, a, b in steps), start=steps[0][1]))
+            continue
+        # [11/25] EBS 수능특강(2027학년도) — 시중교재. 칸마다 1번부터.
+        #   2027수특{기하|수학2}{NN}{단원}_예제1~3_유제1~6_Level1기초연습1~10_Level2기본연습1~8_Level3실력완성1~3_대표기출문제1.hml
+        sm = re.match(r'^(\d{4})수특(기하|수학2)(\d{2})([^_]+)_(.+)\.hml$', f)
+        if sm:
+            yr, sj, nn, uname, rest = sm.groups(); base = f[:-4]
+            subject = {'수학2': '수학II'}.get(sj, sj)
+            SU = {'포물선': '포물선', '타원': '타원', '쌍곡선': '쌍곡선', '벡터의연산': '벡터의 연산', '벡터의내적': '벡터의 내적',
+                  '공간도형': '공간도형', '공간좌표': '공간좌표', '함수의극한': '함수의 극한', '함수의연속': '함수의 연속',
+                  '미분계수와도함수': '미분계수와 도함수', '도함수의활용(1)': '도함수의 활용 (1)', '도함수의활용(2)': '도함수의 활용 (2)',
+                  '부정적분과정적분': '부정적분과 정적분', '정적분의활용': '정적분의 활용'}
+            SS = {'예제': '예제', '유제': '유제', 'Level1기초연습': 'Level 1 기초 연습', 'Level2기본연습': 'Level 2 기본 연습',
+                  'Level3실력완성': 'Level 3 실력 완성', '대표기출문제': '대표 기출 문제'}
+            if uname not in SU: raise SystemExit(f'수능특강 단원 이름 표에 없음: {uname}')
+            steps = []
+            for tok in rest.split('_'):
+                t = re.fullmatch(r'(Level\d[^\d]+|[^\d]+)(\d+)(?:~(\d+))?', tok)
+                if not t or t.group(1) not in SS: raise SystemExit(f'수능특강 단계를 못 읽음: {tok} ({f})')
+                steps.append((SS[t.group(1)], int(t.group(2)), int(t.group(3) or t.group(2))))
+            no = f"sk{'g' if sj == '기하' else 'm'}_{nn}"
+            if ONLY and no != ONLY: continue
+            out.append(dict(base=base, no=no, book=f'{yr} 수능특강 {subject}', unit=f'{nn} {SU[uname]}', subject=subject, grade=GRADE_OF[subject],
+                            steps=steps, n=sum(b - a + 1 for _, a, b in steps), start=1))
             continue
         # [11/24] EBS 올림포스(22개정, 기본편) — 시중교재. 칸마다 1번부터(유형편과 같음).
         #   올림포스_{과목}_22개정{NN}{단원}_예제1~6_유제1~6_유형확인1~13_서술형연습장1~3_고난도문항1~3.hml
