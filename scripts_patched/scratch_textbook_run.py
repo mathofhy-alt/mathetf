@@ -279,6 +279,151 @@ def units():
     out += tb_list_units(lst); gen += lst + mapl
     for f in sorted(os.listdir('try')):
         if not f.endswith('.hml') or f in gen: continue
+        # [11/15] EBS 올림포스 고난도(22개정) — 대표 지시로 시중교재 처리. 단계 이름이 글자(내신빈출필수문제1~23_…_상위1%문제58).
+        #   파일: 올림포스고난도_{과목}_본문+해설(22개정){NN}{단원}_{단계}{a}~{b}_..._상위1%문제{N}.hml
+        #   경로: '올림포스 고난도 미적분I > 01 함수의 극한 > 1등급 문제' (단원 띄어쓰기는 ㅈㄷ 머리말에서)
+        om = re.match(r'^올림포스고난도_([^_]+)_본문\+해설\(22개정\)(\d{2})[^_]+_(.+)\.hml$', f)
+        if om:
+            sj, nn, rest = om.groups(); base = f[:-4]
+            subject = {'미적분1': '미적분I'}.get(sj, sj)
+            if subject not in GRADE_OF: raise SystemExit(f'올림포스 과목을 못 읽음: {f}')
+            OLP = {'내신빈출필수문제': '내신 빈출 필수 문제', '내신고득점도전문제': '내신 고득점 도전 문제', '1등급문제': '1등급 문제', '상위1%문제': '상위 1% 문제'}
+            steps = []
+            for tok in rest.split('_'):
+                t = re.fullmatch(r'(' + '|'.join(re.escape(k) for k in OLP) + r')(\d+)(?:~(\d+))?', tok)
+                if not t: raise SystemExit(f'올림포스 단계 형식을 못 읽음: {tok} ({f})')
+                steps.append((OLP[t.group(1)], int(t.group(2)), int(t.group(3) or t.group(2))))
+            # ㅈㄷ 머리말은 앞 단원 이름까지 누적해 적어서('집합, 명제, 절대부등식') 못 쓴다 — 파일명 단원 이름에 띄어쓰기만 넣는다
+            OLP_UNIT = {'다항식의연산': '다항식의 연산', '나머지정리': '나머지정리', '인수분해': '인수분해', '복소수와이차방정식': '복소수와 이차방정식',
+                        '이차방정식과이차함수': '이차방정식과 이차함수', '여러가지방정식과부등식': '여러 가지 방정식과 부등식', '경우의수': '경우의 수',
+                        '행렬과그연산': '행렬과 그 연산', '평면좌표와직선의방정식': '평면좌표와 직선의 방정식', '원의방정식': '원의 방정식',
+                        '도형의이동': '도형의 이동', '집합': '집합', '명제': '명제', '함수': '함수', '유리함수와무리함수': '유리함수와 무리함수',
+                        '지수와로그': '지수와 로그', '지수함수와로그함수': '지수함수와 로그함수', '삼각함수': '삼각함수',
+                        '사인법칙과코사인법칙': '사인법칙과 코사인법칙', '등차수열과등비수열': '등차수열과 등비수열',
+                        '수열의합과수학적귀납법': '수열의 합과 수학적 귀납법', '함수의극한': '함수의 극한', '함수의연속': '함수의 연속',
+                        '미분계수와도함수': '미분계수와 도함수', '도함수의활용': '도함수의 활용', '부정적분과정적분': '부정적분과 정적분',
+                        '정적분의활용': '정적분의 활용'}
+            uname = re.match(r'^올림포스고난도_[^_]+_본문\+해설\(22개정\)\d{2}([^_]+)_', f).group(1)
+            if uname not in OLP_UNIT: raise SystemExit(f'올림포스 단원 이름 표에 없음: {uname}')
+            no = nn
+            if ONLY and no != ONLY: continue
+            out.append(dict(base=base, no=no, book=f'올림포스 고난도 {subject}', unit=f'{nn} {OLP_UNIT[uname]}', subject=subject, grade=GRADE_OF[subject],
+                            steps=steps, n=sum(b - a + 1 for _, a, b in steps), start=steps[0][1]))
+            continue
+        # [11/24] EBS 올림포스(22개정, 기본편) — 시중교재. 칸마다 1번부터(유형편과 같음).
+        #   올림포스_{과목}_22개정{NN}{단원}_예제1~6_유제1~6_유형확인1~13_서술형연습장1~3_고난도문항1~3.hml
+        #   올림포스_{과목}_22개정대단원종합문제{Ⅰ}{이름}_LEVEL1 1~7_LEVEL2 8~17_LEVEL3 18~23_서술형문제24~25.hml (연번)
+        #   올림포스_{과목}_22개정수행평가_01단원1~4_02단원1~4….hml
+        bm = re.match(r'^올림포스_([^_]+)_22개정(.+)\.hml$', f)
+        if bm:
+            sj, rest = bm.groups(); base = f[:-4]
+            subject = {'미적분1': '미적분I', '미적분2': '미적분II'}.get(sj, sj)
+            if subject not in GRADE_OF: raise SystemExit(f'올림포스 과목을 못 읽음: {f}')
+            OB_UNIT = {'다항식의연산': '다항식의 연산', '나머지정리': '나머지정리', '인수분해': '인수분해', '복소수와이차방정식': '복소수와 이차방정식',
+                       '이차방정식과이차함수': '이차방정식과 이차함수', '여러가지방정식과부등식': '여러 가지 방정식과 부등식', '경우의수': '경우의 수',
+                       '행렬과그연산': '행렬과 그 연산', '평면좌표와직선의방정식': '평면좌표와 직선의 방정식', '원의방정식': '원의 방정식',
+                       '도형의이동': '도형의 이동', '집합': '집합', '명제': '명제', '함수': '함수', '유리함수와무리함수': '유리함수와 무리함수',
+                       '도형의방정식': '도형의 방정식', '집합과명제': '집합과 명제', '함수와그래프': '함수와 그래프',
+                       '다항식': '다항식', '방정식과부등식': '방정식과 부등식', '경우의수와행렬': '경우의 수와 행렬'}
+            OB_STEP = {'예제': '예제', '유제': '유제', '유형확인': '유형 확인', '서술형연습장': '서술형 연습장', '고난도문항': '고난도 문항',
+                       'LEVEL1': 'LEVEL 1', 'LEVEL2': 'LEVEL 2', 'LEVEL3': 'LEVEL 3', '서술형문제': '서술형 문제'}
+            sk = 'o' + subject[-1]
+            if (mm := re.fullmatch(r'(\d{2})([^_]+)_(.+)', rest)):
+                if mm.group(2) not in OB_UNIT: raise SystemExit(f'올림포스 단원 이름 표에 없음: {mm.group(2)}')
+                unit = f'{mm.group(1)} {OB_UNIT[mm.group(2)]}'; toks = mm.group(3); no = f'{sk}_{mm.group(1)}'
+            elif (mm := re.fullmatch(r'대단원종합문제([ⅠⅡⅢⅣ])([^_]+)_(.+)', rest)):
+                if mm.group(2) not in OB_UNIT: raise SystemExit(f'올림포스 대단원 이름 표에 없음: {mm.group(2)}')
+                unit = f'대단원 종합 문제 {mm.group(1)} {OB_UNIT[mm.group(2)]}'; toks = mm.group(3); no = f"{sk}_t{'ⅠⅡⅢⅣ'.index(mm.group(1)) + 1}"
+            elif (mm := re.fullmatch(r'수행평가_(.+)', rest)):
+                unit = '수행평가'; toks = mm.group(1); no = f'{sk}_s'
+            else: raise SystemExit(f'올림포스 파일 이름을 못 읽음: {f}')
+            steps = []
+            for tok in toks.split('_'):
+                if (t := re.fullmatch(r'(\d{2})단원(\d+)~(\d+)', tok)):
+                    steps.append((f'{t.group(1)} 단원', int(t.group(2)), int(t.group(3)))); continue
+                t = re.fullmatch(r'(LEVEL\d|[^\d ]+)\s*(\d+)~(\d+)', tok)
+                if not t or t.group(1) not in OB_STEP: raise SystemExit(f'올림포스 단계를 못 읽음: {tok} ({f})')
+                steps.append((OB_STEP[t.group(1)], int(t.group(2)), int(t.group(3))))
+            if ONLY and no != ONLY: continue
+            out.append(dict(base=base, no=no, book=f'올림포스 {subject}', unit=unit, subject=subject, grade=GRADE_OF[subject],
+                            steps=steps, n=sum(b - a + 1 for _, a, b in steps), start=1))
+            continue
+        # [11/22] 플래티넘(22개정)·올림포스 유형편(22개정) — 시중교재(모의고사 세션이 만들어 넘김). 단원 이름은 파일명에 띄어쓰기만.
+        #   플래티넘: 플래티넘_{과목}_본문+해설(22개정){NN}{단원}_STEP1빈출유형001~015_STEP2고난도기출016~037_STEP3최상위기출038~041.hml (책 연번)
+        #             …내신기출모의고사{중간|기말}고사{K}회_1~23.hml → '플래티넘 공통수학1 > 내신 기출 모의고사 > 중간고사 1회'
+        #   올림포스 유형편: 올림포스유형편_{과목}_본문+해설(22개정){NN}{단원}_개념확인1~39 / 유형완성29~56_서술형완성1~6_고난도도전1~3 (칸마다 1번부터)
+        pm = re.match(r'^(플래티넘|올림포스유형편)_([^_]+)_본문\+해설\(22개정\)(.+)\.hml$', f)
+        if pm:
+            kind, sj, rest = pm.groups(); base = f[:-4]
+            subject = {'미적분1': '미적분I', '미적분2': '미적분II'}.get(sj, sj)
+            if subject not in GRADE_OF: raise SystemExit(f'{kind} 과목을 못 읽음: {f}')
+            UN = {'다항식의연산': '다항식의 연산', '항등식과나머지정리': '항등식과 나머지정리', '인수분해': '인수분해', '복소수': '복소수',
+                  '이차방정식': '이차방정식', '이차방정식과이차함수': '이차방정식과 이차함수', '여러가지방정식': '여러 가지 방정식',
+                  '여러가지부등식': '여러 가지 부등식', '경우의수': '경우의 수', '행렬과그연산': '행렬과 그 연산',
+                  '평면좌표': '평면좌표', '직선의방정식': '직선의 방정식', '원의방정식': '원의 방정식', '도형의이동': '도형의 이동',
+                  '집합': '집합', '명제': '명제', '함수': '함수', '유리함수와무리함수': '유리함수와 무리함수',
+                  '함수의극한': '함수의 극한', '함수의연속': '함수의 연속', '미분계수와도함수': '미분계수와 도함수', '도함수의활용': '도함수의 활용',
+                  '부정적분과정적분': '부정적분과 정적분', '정적분의활용': '정적분의 활용'}
+            if kind == '플래티넘':
+                book = f'플래티넘 {subject}'
+                if (mm := re.fullmatch(r'내신기출모의고사(중간|기말)고사(\d)회_(\d+)~(\d+)', rest)):
+                    unit = '내신 기출 모의고사'; steps = [(f'{mm.group(1)}고사 {mm.group(2)}회', int(mm.group(3)), int(mm.group(4)))]
+                    no = f"p{subject[-1]}_{'m' if mm.group(1) == '중간' else 'f'}{mm.group(2)}"
+                else:
+                    mm = re.fullmatch(r'(\d{2})([^_]+)_(.+)', rest)
+                    if not mm or mm.group(2) not in UN: raise SystemExit(f'플래티넘 파일 이름을 못 읽음: {f}')
+                    PS = {'STEP1빈출유형': 'STEP 1 빈출 유형', 'STEP2고난도기출': 'STEP 2 고난도 기출', 'STEP3최상위기출': 'STEP 3 최상위 기출'}
+                    steps = []
+                    for tok in mm.group(3).split('_'):
+                        t = re.fullmatch(r'(STEP\d[^\d]+)(\d+)~(\d+)', tok)
+                        if not t or t.group(1) not in PS: raise SystemExit(f'플래티넘 단계를 못 읽음: {tok} ({f})')
+                        steps.append((PS[t.group(1)], int(t.group(2)), int(t.group(3))))
+                    unit = f'{mm.group(1)} {UN[mm.group(2)]}'; no = f'p{subject[-1]}_{mm.group(1)}'
+            else:
+                book = f'올림포스 유형편 {subject}'
+                mm = re.fullmatch(r'(\d{2})([^_]+)_(.+)', rest)
+                if not mm or mm.group(2) not in UN: raise SystemExit(f'올림포스 유형편 파일 이름을 못 읽음: {f}')
+                OS = {'개념확인': '개념 확인하기', '유형완성': '유형 완성하기', '서술형완성': '서술형 완성하기', '고난도도전': '내신 + 수능 고난도 도전'}
+                steps = []
+                for tok in mm.group(3).split('_'):
+                    t = re.fullmatch(r'([^\d]+)(\d+)~(\d+)', tok)
+                    if not t or t.group(1) not in OS: raise SystemExit(f'올림포스 유형편 단계를 못 읽음: {tok} ({f})')
+                    steps.append((OS[t.group(1)], int(t.group(2)), int(t.group(3))))
+                unit = f'{mm.group(1)} {UN[mm.group(2)]}'
+                no = f"oy_{mm.group(1)}_{'k' if steps[0][0].startswith('개념') else 'y'}{steps[0][1]}"
+            if ONLY and no != ONLY: continue
+            out.append(dict(base=base, no=no, book=book, unit=unit, subject=subject, grade=GRADE_OF[subject],
+                            steps=steps, n=sum(b - a + 1 for _, a, b in steps), start=1))   # 한글 파일은 1번부터(ingest 가 위치로 책 번호에 짝지음)
+            continue
+        # [11/16] 절대등급(22개정) — 시중교재. 파일: 절대등급_{과목}_{NN}{단원}A1~24B25~41C42~46.hml (C 없는 단원 있음)
+        #   단계 이름은 책 그대로(A STEP 시험에 꼭 나오는 문제 / B STEP 1등급 도전 문제 / C STEP 절대등급 완성 문제)
+        #   ㅈㄷ 머리말은 누적 단원 목록이라 못 쓴다 — 파일명 단원 이름에 띄어쓰기만 넣는다
+        jm = re.match(r'^절대등급_([^_]+)_(\d{2})(.+?)((?:[ABC]\d+~\d+)+)\.hml$', f)
+        if jm:
+            sj, nn, uname, rng = jm.groups(); base = f[:-4]
+            subject = {'미적분1': '미적분I', '미적분2': '미적분II'}.get(sj, sj)
+            if subject not in GRADE_OF: raise SystemExit(f'절대등급 과목을 못 읽음: {f}')
+            JD_STEP = {'A': 'A STEP 시험에 꼭 나오는 문제', 'B': 'B STEP 1등급 도전 문제', 'C': 'C STEP 절대등급 완성 문제'}
+            JD_UNIT = {'다항식의연산': '다항식의 연산', '항등식과나머지정리': '항등식과 나머지정리', '인수분해': '인수분해',
+                       '복소수와이차방정식': '복소수와 이차방정식', '판별식근과계수의관계': '판별식, 근과 계수의 관계', '이차함수': '이차함수',
+                       '여러가지방정식': '여러 가지 방정식', '부등식': '부등식', '순열과조합': '순열과 조합', '행렬': '행렬',
+                       '점과직선': '점과 직선', '원의방정식': '원의 방정식', '도형의이동': '도형의 이동', '집합': '집합', '명제': '명제',
+                       '함수': '함수', '유리함수': '유리함수', '무리함수': '무리함수',
+                       '지수와로그': '지수와 로그', '지수함수와로그함수': '지수함수와 로그함수', '지수함수와로그함수의활용': '지수함수와 로그함수의 활용',
+                       '삼각함수의정의': '삼각함수의 정의', '삼각함수의그래프': '삼각함수의 그래프', '삼각함수의활용': '삼각함수의 활용',
+                       '등차수열과등비수열': '등차수열과 등비수열', '수열의합': '수열의 합', '수열의귀납적정의수학적귀납법': '수열의 귀납적 정의, 수학적 귀납법',
+                       '함수의극한': '함수의 극한', '함수의연속': '함수의 연속', '미분계수와도함수': '미분계수와 도함수', '접선과그래프': '접선과 그래프',
+                       '미분의활용': '미분의 활용', '부정적분과정적분': '부정적분과 정적분', '정적분의활용': '정적분의 활용',
+                       '수열의극한': '수열의 극한', '급수': '급수', '여러가지함수의극한': '여러 가지 함수의 극한', '여러가지미분법': '여러 가지 미분법',
+                       '여러가지순열': '여러 가지 순열', '중복조합과이항정리': '중복조합과 이항정리', '확률의뜻과활용': '확률의 뜻과 활용',
+                       '조건부확률': '조건부확률', '확률분포': '확률분포', '통계적추정': '통계적 추정'}
+            if uname not in JD_UNIT: raise SystemExit(f'절대등급 단원 이름 표에 없음: {uname}')
+            steps = [(JD_STEP[s], int(a), int(b)) for s, a, b in re.findall(r'([ABC])(\d+)~(\d+)', rng)]
+            no = nn
+            if ONLY and no != ONLY: continue
+            out.append(dict(base=base, no=no, book=f'절대등급 {subject}', unit=f'{nn} {JD_UNIT[uname]}', subject=subject, grade=GRADE_OF[subject],
+                            steps=steps, n=sum(b - a + 1 for _, a, b in steps), start=steps[0][1]))
+            continue
         # [11/8] 사설 모의고사(김범준) — 한 회차에 공통(대수·미적분I 섞임)·확통·미적분·기하가 같이 있다(대표 「시중교재로 처리」).
         #   파일: 26_김범준모의고사_시즌1_1회_공통1~22확통23~30미적분31~38[기하39~46].hml (기하는 1회만 — 뒤 회차 기하는 같은 문제라 대표가 뺐다)
         #   경로: '2027학년도 김범준 모의고사 시즌1 > 1회 > 공통' · 과목은 묶음마다(step_subj), 공통은 단원으로 대수/미적분I 를 가른다(수능 회차와 같은 규칙)
@@ -288,7 +433,7 @@ def units():
             hdr = [x.strip() for x in fitz.open(f'try/{base}ㅈㄷ.pdf')[0].get_text().split('\n') if x.strip()]
             yr = next((re.match(r'^(\d{4})학년도', x).group(1) for x in hdr if re.match(r'^\d{4}학년도', x)), None)
             if not yr: raise SystemExit(f'ㅈㄷ 머리말에서 학년도를 못 읽음: {f}')
-            LAB = {'공통': ('공통', ['대수', '미적분I']), '확통': ('확률과 통계', ['확률과통계']), '미적분': ('미적분', ['미적분II']), '기하': ('기하', ['기하와벡터'])}
+            LAB = {'공통': ('공통', ['대수', '미적분I']), '확통': ('확률과 통계', ['확률과통계']), '미적분': ('미적분', ['미적분II']), '기하': ('기하', ['기하'])}
             steps = []; ssub = {}
             for lab, a, b in re.findall(r'(공통|확통|미적분|기하)(\d+)~(\d+)', rest):
                 steps.append((LAB[lab][0], int(a), int(b))); ssub[LAB[lab][0]] = LAB[lab][1]
