@@ -27,14 +27,16 @@ def ok(eid):
 
 
 def one(eid):
-    if not os.path.exists(os.path.join(D, 'data', eid + '.json')):
+    _dp = os.path.join(D, 'data', eid + '.json')
+    # [11/28] 동시 실행 때 DB 조회가 잠깐 실패하면 0바이트 파일이 남고, 있다는 이유로 재시도에서도 다시 안 뽑아 3장이 계속 실패했다
+    if not os.path.exists(_dp) or os.path.getsize(_dp) == 0:
         r = subprocess.run([PY, '-X', 'utf8', os.path.join(D, 'dump_exam.py')] + (['--peers'] if PEERS else []) + [eid], capture_output=True, text=True, encoding='utf-8')
         if r.returncode: return eid, 'dump실패', r.stdout[-200:] + r.stderr[-200:]
     prompt = (f'C:\\dev\\mathetf\\scripts\\exam_long\\WRITER_PROMPT.md 를 읽고 그대로 따르세요. 담당 exam_id: {eid}. 출력폴더: {OUT} '
               f'(결과 파일 C:\\dev\\mathetf\\scripts\\exam_long\\{OUT}\\{eid}.json). 이 결과 파일 말고 다른 파일은 만들거나 고치지 마세요. '
               f'검사는 C:\\dev\\mathetf 에서 `py -X utf8 scripts/exam_long/check.py --dir {OUT} {eid}` 를 OK 가 나올 때까지. 마지막 줄에 "완료 {eid}".')
     try:
-        r = subprocess.run(CODEX + ['exec', '--skip-git-repo-check', '-c', 'notify=[]', '-c', 'mcp_servers={}', '--sandbox', 'workspace-write', '-C', REPO, prompt],
+        r = subprocess.run(CODEX + ['exec', '--skip-git-repo-check', '-m', 'gpt-6.1-sol', '-c', 'notify=[]', '-c', 'mcp_servers={}', '--sandbox', 'workspace-write', '-C', REPO, prompt],
                            capture_output=True, text=True, encoding='utf-8', errors='replace', stdin=subprocess.DEVNULL, timeout=3600)
         out = (r.stdout or '') + (r.stderr or '')
     except subprocess.TimeoutExpired:
