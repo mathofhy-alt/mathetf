@@ -12,6 +12,10 @@ import { proxiedOgImage } from '@/lib/og-image';
 import { NOT_A_SCHOOL } from '@/lib/stats';
 import SchoolNeisPage, { dbSubject, neisNarrative } from '@/components/SchoolNeisPage';
 import { neisSchoolPage, NEIS_ACADEMIC_YEAR, type NeisSchoolPage } from '@/lib/neis-school-pages';
+import { FORMER_SCHOOL_NAMES } from '@/lib/catalog-search';
+
+/** 교명 변경 학교 — 「구 울산중앙여고」(짧은 옛 이름, 12/2 대표) */
+const formerLabel = (school: string) => { const f = FORMER_SCHOOL_NAMES[school]; return f ? `구 ${f[f.length - 1]}` : ''; };
 
 /** 기출 없는 학교(NEIS 시험 100곳) — 같은 구 기출 학교와 연습 시험지 링크를 채운다 */
 const QB_SUBJECTS = new Set(['공통수학1', '공통수학2', '대수', '미적분I', '미적분II', '확률과통계', '기하']);
@@ -212,7 +216,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const neisPage = neisSchoolPage(schoolName);
     if (neisPage && !(await hasPublicExams(schoolName))) {
         const sn = shortSchoolName(schoolName);
-        const t = `${schoolName}${sn ? `(${sn})` : ''} 수학 내신 — ${NEIS_ACADEMIC_YEAR} 시험 일정·수학 과목 | 수학ETF`;
+        const fl = formerLabel(schoolName);
+        const t = `${schoolName}${sn || fl ? `(${[sn, fl].filter(Boolean).join('·')})` : ''} 수학 내신 — ${NEIS_ACADEMIC_YEAR} 시험 일정·수학 과목 | 수학ETF`;
         const d = neisNarrative(neisPage).join(' ').slice(0, 155);
         return {
             title: t, description: d,
@@ -223,12 +228,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     }
 
     const shortName = shortSchoolName(schoolName);
-    const titleName = shortName ? `${schoolName}(${shortName})` : schoolName;
+    const fl = formerLabel(schoolName);
+    const titleName = shortName || fl ? `${schoolName}(${[shortName, fl].filter(Boolean).join('·')})` : schoolName;
     return {
         title: `${titleName} 수학 기출문제 - 수학ETF`,
         description: `${titleName} 수학 내신 기출문제 다운로드. 중간고사, 기말고사 HWP, PDF 형식 제공. 수학ETF에서 즉시 확인하세요.`,
         keywords: [
             `${schoolName} 수학 기출문제`, `${schoolName} 내신`, `${schoolName} 중간고사`, `${schoolName} 기말고사`,
+            ...(FORMER_SCHOOL_NAMES[schoolName] || []).flatMap(n => [`${n} 수학 기출문제`, `${n} 내신`]),
             ...(shortName ? [`${shortName} 수학 기출`, `${shortName} 기출문제`, `${shortName} 내신`, `${shortName} 중간고사`, `${shortName} 기말고사`] : []),
             '수학 내신 기출문제', '수학 문제은행',
         ],
@@ -468,7 +475,7 @@ export default async function SchoolPage({ params }: Props) {
                     <Link href="/schools" className="rd-x-back"><ChevronLeft size={18} aria-hidden="true" />학교별 기출 목록</Link>
                     <h1 className="rd-x-h1 rd-s-h1">{schoolName}{' '}<br />수학 기출문제</h1>
                     <p className="rd-lead">
-                        {region ? `${region}. ` : ''}{yearText}{totalQuestionCount > 0 ? `시험지 ${examList.length}개, 기출 ${totalQuestionCount.toLocaleString()}문항이 있습니다.` : `시험지 ${examList.length}개가 있습니다.`}
+                        {formerLabel(schoolName) ? `${formerLabel(schoolName)}. ` : ''}{region ? `${region}. ` : ''}{yearText}{totalQuestionCount > 0 ? `시험지 ${examList.length}개, 기출 ${totalQuestionCount.toLocaleString()}문항이 있습니다.` : `시험지 ${examList.length}개가 있습니다.`}
                     </p>
                     <div className="rd-s-actions">
                         <a href="#list" className="rd-btn rd-btn-primary">시험지 보기</a>
