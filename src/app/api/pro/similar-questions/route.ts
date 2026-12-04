@@ -46,12 +46,13 @@ export async function GET(req: NextRequest) {
         const [authRes, preRes] = await Promise.all([
             supabase.auth.getUser(),
             admin.from('question_similar').select('basis, neighbors').eq('question_id', id).in('basis', ['statement', 'solution', 'rerank']),
-            admin.from('similar_click_log').insert({ question_id: id }).then(() => null, () => null),
         ]);
         const user = authRes.data?.user;
         if (authRes.error || !user) {
             return NextResponse.json({success:false,error:'로그인 후 유사 문항을 찾아볼 수 있습니다.'},{status:401});
         }
+        // [12/4] 클릭 기록은 로그인 확인 뒤에 — 전에는 비로그인 요청도 기록돼 재정렬 우선순위를 부풀릴 수 있었다
+        await admin.from('similar_click_log').insert({ question_id: id }).then(() => null, () => null);
         const isAdmin = user.email === 'mathofhy@naver.com';
         let precomputed: any[] | null = null;
         type Nb = [string, number] | [string, number, string];

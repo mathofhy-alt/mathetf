@@ -6,8 +6,13 @@ export const FORMER_SCHOOL_NAMES: Record<string, string[]> = {
     '숭신고등학교': ['숭신여자고등학교', '숭신여고'],             // 성남 숭신여고 → 숭신고 남녀공학 전환(학교 공지 2025-08)
 };
 
+/** 실제로 쓰이는 약칭(근거 있는 것만). 학교 페이지 제목의 「(약칭)」에 기계적 줄임 대신 쓰이고 검색에도 걸린다. */
+export const SCHOOL_SHORT_NAMES: Record<string, string> = {
+    '단국대학교사범대학부속고등학교': '단대부고',
+};
+
 const SCHOOL_ALIASES: Record<string, string[]> = {
-    '단국대학교사범대학부속고등학교': ['단대부고'],
+    ...Object.fromEntries(Object.entries(SCHOOL_SHORT_NAMES).map(([k, v]) => [k, [v]])),
     ...FORMER_SCHOOL_NAMES,
 };
 

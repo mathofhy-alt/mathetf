@@ -12,7 +12,7 @@ import { proxiedOgImage } from '@/lib/og-image';
 import { NOT_A_SCHOOL } from '@/lib/stats';
 import SchoolNeisPage, { dbSubject, neisNarrative } from '@/components/SchoolNeisPage';
 import { neisSchoolPage, NEIS_ACADEMIC_YEAR, type NeisSchoolPage } from '@/lib/neis-school-pages';
-import { FORMER_SCHOOL_NAMES } from '@/lib/catalog-search';
+import { FORMER_SCHOOL_NAMES, SCHOOL_SHORT_NAMES } from '@/lib/catalog-search';
 
 /** 교명 변경 학교 — 「구 울산중앙여고」(짧은 옛 이름, 12/2 대표) */
 const formerLabel = (school: string) => { const f = FORMER_SCHOOL_NAMES[school]; return f ? `구 ${f[f.length - 1]}` : ''; };
@@ -81,6 +81,10 @@ async function renderNeisSchool(s: NeisSchoolPage) {
  * 121개교 전수 검사 결과 축약형 충돌은 0건. 특수 페이지(사관학교·경찰대·전국연합)는 대상 아님.
  */
 function shortSchoolName(name: string): string | null {
+    // [12/4] 정해 둔 약칭이 있으면 그것(단대부고). 「대학교」가 든 이름(사대부고·대학 부설 등)은 기계적으로 줄이면
+    //   「단국대학교사범대학부속고」처럼 아무도 안 쓰는 말이 되므로 약칭이 정해진 학교만 병기한다.
+    if (SCHOOL_SHORT_NAMES[name]) return SCHOOL_SHORT_NAMES[name];
+    if (name.includes('대학교')) return null;
     let s: string | null = null;
     if (name.endsWith('여자고등학교')) s = name.slice(0, -6) + '여고';
     else if (name.endsWith('여자중학교')) s = name.slice(0, -5) + '여중';
@@ -230,7 +234,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const shortName = shortSchoolName(schoolName);
     const fl = formerLabel(schoolName);
     const titleName = shortName || fl ? `${schoolName}(${[shortName, fl].filter(Boolean).join('·')})` : schoolName;
+    // [12/4] 원본제보만 있는 학교(공개 시험지 0개, 약 190곳)는 「시험지 0개」 빈 페이지라 색인하지 않는다 — 회차 페이지의 9/14 규칙과 같이.
+    //   페이지는 남긴다(원본제보 회차 페이지의 학교 링크가 여기로 온다). 사이트맵에는 원래 없다.
+    const thin = !(await hasPublicExams(schoolName));
     return {
+        ...(thin ? { robots: { index: false, follow: true } } : {}),
         title: `${titleName} 수학 기출문제 - 수학ETF`,
         description: `${titleName} 수학 내신 기출문제 다운로드. 중간고사, 기말고사 HWP, PDF 형식 제공. 수학ETF에서 즉시 확인하세요.`,
         keywords: [

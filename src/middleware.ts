@@ -39,7 +39,9 @@ export async function middleware(request: NextRequest) {
     // 비대표 시험지 URL → 같은 회차의 대표로 영구 이동 (캐시 밖이라 Location 이 보존된다)
     const examMatch = request.nextUrl.pathname.match(/^\/exam\/([0-9a-fA-F-]{36})\/?$/)
     if (examMatch) {
-        const target = EXAM_REDIRECTS.get(examMatch[1])
+        // [12/4] 대문자 UUID 는 맵(소문자)에 안 걸려 리다이렉트 없이 200·대문자 canonical 로 중복 주소가 됐다 → 소문자로 맞춰 찾고 소문자 주소로 보낸다
+        const id = examMatch[1].toLowerCase()
+        const target = EXAM_REDIRECTS.get(id) || (id !== examMatch[1] ? id : undefined)
         if (target && target !== examMatch[1]) {
             const url = request.nextUrl.clone()
             url.pathname = `/exam/${target}`
