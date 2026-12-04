@@ -144,10 +144,13 @@ async function schoolOgImage(schoolName: string): Promise<string> {
 }
 
 // 공개 카드로 나가는 회차(해설·개인DB)가 하나라도 있는지 — 없으면 NEIS 페이지로
-async function hasPublicExams(schoolName: string) {
-    const { count } = await createAdminClient().from('exam_materials').select('id', { count: 'exact', head: true })
+async function publicExamCount(schoolName: string): Promise<number | null> {
+    const { count, error } = await createAdminClient().from('exam_materials').select('id', { count: 'exact', head: true })
         .eq('school', schoolName).in('content_type', ['해설', '개인DB']);
-    return (count || 0) > 0;
+    return error ? null : (count || 0);   // 조회 실패는 null — 「0개」로 보지 않는다
+}
+async function hasPublicExams(schoolName: string) {
+    return ((await publicExamCount(schoolName)) ?? 0) > 0;
 }
 
 // 동적 메타 태그 - 학교명 포함
@@ -236,7 +239,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const titleName = shortName || fl ? `${schoolName}(${[shortName, fl].filter(Boolean).join('·')})` : schoolName;
     // [12/4] 원본제보만 있는 학교(공개 시험지 0개, 약 190곳)는 「시험지 0개」 빈 페이지라 색인하지 않는다 — 회차 페이지의 9/14 규칙과 같이.
     //   페이지는 남긴다(원본제보 회차 페이지의 학교 링크가 여기로 온다). 사이트맵에는 원래 없다.
-    const thin = !(await hasPublicExams(schoolName));
+    //   조회가 실패하면(null) 색인을 그대로 둔다 — 잠깐의 DB 오류로 시험지 있는 페이지가 1시간 noindex 로 캐시되지 않게(12/4 검토).
+    const thin = (await publicExamCount(schoolName)) === 0;
     return {
         ...(thin ? { robots: { index: false, follow: true } } : {}),
         title: `${titleName} 수학 기출문제 - 수학ETF`,
