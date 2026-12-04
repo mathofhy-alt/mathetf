@@ -22,6 +22,15 @@ const TABS = [
 ] as const;
 type TabKey = typeof TABS[number]['key'];
 
+/** [12/5] 확장 문항 분류(코덱스, question_ext_class) — 원본 대비 난이도 칸 + 카드 딱지(시안 A) */
+const LEVELS = [
+    { key: 'easy', chip: '쉬움', badge: '원본보다 쉬움' },
+    { key: 'same', chip: '비슷', badge: '원본과 비슷' },
+    { key: 'hard', chip: '어려움', badge: '원본보다 어려움' },
+] as const;
+type LevelKey = 'all' | typeof LEVELS[number]['key'];
+const KIND_LABEL: Record<string, string> = { num: '수치 변경', cond: '조건 변형', ask: '질문 변형', both: '조건·질문 변형' };
+
 /** 카드 출처 한 줄 — 「2026 고2 1학기 중간 · 14번」 */
 function sourceLine(q: any): string {
     const sem = String(q.semester || '').replace(/학기(중간|기말)/, '학기 $1');
@@ -36,6 +45,7 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
     // 서버가 쌍둥이·확장으로 나눠 줬는지(재정렬된 문항만). 아니면 한 줄 목록.
     const [split, setSplit] = useState(false);
     const [tab, setTab] = useState<TabKey>('twin');
+    const [level, setLevel] = useState<LevelKey>('all');
     const splitRef = useRef<HTMLDivElement>(null), listRef = useRef<HTMLDivElement>(null);
     const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ twin: null, ext: null });
     // [12/4 검토] 탭을 바꾸면 목록을 맨 위부터 — 데스크톱은 목록이, 휴대폰(900px 이하)은 바깥 칸이 스크롤된다
@@ -46,7 +56,7 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
             const gap = list.getBoundingClientRect().top - outer.getBoundingClientRect().top;
             if (gap < 0) outer.scrollTop += gap;
         }
-    }, [tab]);
+    }, [tab, level]);
     const onTabKey = (e: React.KeyboardEvent) => {
         if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
         e.preventDefault();
@@ -93,6 +103,7 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                     setUsedBasis(data.basis ?? null);
                     const isSplit = data.split === true;
                     setSplit(isSplit);
+                    setLevel('all');
                     // 처음엔 쌍둥이 탭 — 쌍둥이가 없으면 확장 탭으로 연다
                     if (isSplit) setTab((data.data || []).some((q: any) => q.band === 'twin') ? 'twin' : 'ext');
                     setQuestions(data.data);          // question_images: null → 카드는 스켈레톤으로 즉시
@@ -122,7 +133,11 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
 
     const twinList = questions.filter(q => q.band === 'twin');
     const extList = questions.filter(q => q.band === 'ext');
-    const shown = basis === 'statement' && split ? (tab === 'twin' ? twinList : extList) : questions;
+    // [12/5] 확장 탭 난이도 칸 — 분류된 카드가 하나라도 있을 때만(분류 전 문항·변형 짝만 있는 문항은 칸 없이)
+    const showLevels = basis === 'statement' && split && tab === 'ext' && extList.some(q => q.ext);
+    const levelCount = (k: LevelKey) => k === 'all' ? extList.length : extList.filter(q => q.ext?.level === k).length;
+    const extShown = showLevels && level !== 'all' ? extList.filter(q => q.ext?.level === level) : extList;
+    const shown = basis === 'statement' && split ? (tab === 'twin' ? twinList : extShown) : questions;
     const counts: Record<TabKey, number> = { twin: twinList.length, ext: extList.length };
 
     return (
@@ -233,16 +248,32 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                                 <p style={{ margin: 0, fontSize: 14 }}>{error}</p>
                             </div>
                         ) : questions.length === 0 ? (
+                            // [12/5 검토] 재정렬은 됐지만 쌍둥이(90점+)·확장(70~89점) 후보가 하나도 없는 문항 — 임베딩 문제가 아니다
                             <div className="rd-empty">
-                                <strong>유사한 문제를 찾을 수 없습니다.</strong>
-                                <p style={{ margin: 0, fontSize: 14 }}>임베딩 데이터가 생성되지 않았거나, 유사도가 낮은 경우일 수 있습니다.</p>
+                                <strong>{split ? '쌍둥이·확장으로 고를 만한 문항이 없습니다.' : '유사한 문제를 찾을 수 없습니다.'}</strong>
+                                <p style={{ margin: 0, fontSize: 14 }}>{split ? '「풀이 유사로 찾기」를 눌러 풀이가 비슷한 문항을 찾아보세요.' : '임베딩 데이터가 생성되지 않았거나, 유사도가 낮은 경우일 수 있습니다.'}</p>
                             </div>
-                        ) : shown.length === 0 ? (
+                        ) : shown.length === 0 && !showLevels ? (
                             <div className="rd-empty">
                                 <strong>{tab === 'twin' ? '쌍둥이 문항이 없습니다.' : '확장 문항이 없습니다.'}</strong>
                                 <p style={{ margin: 0, fontSize: 14 }}>{tab === 'twin' ? '확장 문항 탭에서 같은 원리의 문항을 볼 수 있습니다.' : '쌍둥이 문항 탭을 확인해 보세요.'}</p>
                             </div>
                         ) : (
+                            <>
+                            {showLevels && (
+                                <div className="rd-simlv" role="group" aria-label="원본 대비 난이도">
+                                    <span className="rd-simlv-label">원본 대비 난이도</span>
+                                    {([{ key: 'all', chip: '전체' }, ...LEVELS] as { key: LevelKey; chip: string }[]).map(l => {
+                                        const n = levelCount(l.key);
+                                        return (
+                                            <button key={l.key} type="button" aria-pressed={level === l.key} disabled={n === 0 && l.key !== 'all'}
+                                                onClick={() => setLevel(l.key)} className={`rd-simlv-chip${level === l.key ? ' is-on' : ''}`}>
+                                                {l.chip}<span className="rd-simlv-n">{n}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            )}
                             <div className="rd-similar-grid">
                                 {shown.map((q, idx) => {
                                     const inCart = !!cart.find(c => c.id === q.id);
@@ -291,6 +322,15 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                                                 </div>
                                             </div>
 
+                                            {/* [12/5] 확장 탭 카드: 원본 대비 난이도 + 바꾼 방식(마우스를 올리면 바꾼 점 한 줄) */}
+                                            {tab === 'ext' && showLevels && q.ext && (
+                                                <div className="rd-simext">
+                                                    <span className={`rd-simext-lv is-${q.ext.level}`}>{LEVELS.find(l => l.key === q.ext.level)?.badge}</span>
+                                                    {KIND_LABEL[q.ext.kind] && <span className="rd-simext-kind" title={q.ext.change || undefined}>{KIND_LABEL[q.ext.kind]}</span>}
+                                                    {q.ext.change && <span className="sr-only">바꾼 점: {q.ext.change}</span>}
+                                                </div>
+                                            )}
+
                                             {/* Question Content */}
                                             <div style={{ padding: 16, flex: 1, overflow: 'hidden', background: '#fff' }}>
                                                 {q.question_images === null ? (
@@ -325,6 +365,7 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                                     );
                                 })}
                             </div>
+                            </>
                         )}
                     </div>
                 </div>

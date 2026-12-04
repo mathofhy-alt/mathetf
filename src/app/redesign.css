@@ -712,6 +712,22 @@ a.rd-exam-school:hover { color: var(--rd-ink); }
 .rd .rd-simtab:focus-visible { outline: 2px solid var(--rd-ink); outline-offset: 2px; }
 .rd .rd-simtab-alt { background: #fff; color: var(--rd-nav); box-shadow: inset 0 0 0 1px #DCE1E6; }
 .rd .rd-simtab-alt:hover { background: var(--rd-zone); }
+/* [12/5] 확장 탭 — 원본 대비 난이도 칸 + 카드 딱지(코덱스 분류, 시안 A) */
+.rd .rd-simlv { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 16px; }
+.rd .rd-simlv-label { margin-right: 2px; font-size: 13px; font-weight: 800; color: var(--rd-sub); }
+.rd .rd-simlv-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid #DCE1E6; border-radius: 18px; background: #fff; font: inherit; font-size: 14px; font-weight: 700; color: var(--rd-nav); cursor: pointer; }
+.rd .rd-simlv-chip.is-on { border-color: var(--rd-text); background: var(--rd-text); color: #fff; }
+.rd .rd-simlv-chip:disabled { cursor: default; opacity: .45; }
+.rd .rd-simlv-chip:focus-visible { outline: 2px solid var(--rd-ink); outline-offset: 2px; }
+.rd .rd-simlv-n { font-size: 12px; font-weight: 800; color: var(--rd-sub); }
+.rd .rd-simlv-chip.is-on .rd-simlv-n { color: inherit; opacity: .75; }
+.rd .rd-simlv-chip:disabled .rd-simlv-n { color: inherit; }
+.rd .rd-simext { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px 0; }
+.rd .rd-simext-lv, .rd .rd-simext-kind { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 8px; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.rd .rd-simext-lv.is-easy { background: #EAF1FA; color: #2F5F9E; }
+.rd .rd-simext-lv.is-same { background: #F2F4F6; color: #4E5968; }
+.rd .rd-simext-lv.is-hard { background: #FDEDE4; color: #AE4A12; }
+.rd .rd-simext-kind { background: #E8F6F5; color: #1B7E7A; }
 
 /* 중복 문항 제외 창 */
 .rd .rd-modal-dup { height: min(640px, calc(100dvh - 32px)); }
@@ -734,6 +750,7 @@ a.rd-exam-school:hover { color: var(--rd-ink); }
   .rd .rd-simtab { padding: 8px 10px; }
   .rd .rd-simtab-name { font-size: 15px; }
   .rd .rd-simtab-desc { font-size: 11.5px; }
+  .rd .rd-simlv-label { flex-basis: 100%; }
 }
 
 /* 알림(토스트) — 화면 루트 밖(main 바로 아래)에 그려지므로 .rd 를 함께 붙인다. 담은 문항 막대 위로 띄운다.

@@ -43,9 +43,11 @@ export async function GET(req: NextRequest) {
         //   [10/14 재정렬] basis='rerank' = 후보 20개를 LLM(Haiku)이 발문·해설을 읽고 다시 줄 세운 결과(scripts/similar_rerank_*.py).
         //   개발 40사례 실측 상위5 적합 108→130/200. 있으면 그 순서를 맨 앞에 쓰고, 없으면 아래 합산 점수 그대로.
         //   유사 버튼 클릭은 similar_click_log 에 남겨 재정렬 우선순위로 쓴다(표가 아직 없으면 실패해도 무시).
-        const [authRes, preRes] = await Promise.all([
+        //   [12/5] question_ext_class = 확장 후보(재정렬 70~89점)를 코덱스가 원본과 비교한 분류 [[후보id, kind, level, change], ...]
+        const [authRes, preRes, extRes] = await Promise.all([
             supabase.auth.getUser(),
             admin.from('question_similar').select('basis, neighbors').eq('question_id', id).in('basis', ['statement', 'solution', 'rerank']),
+            admin.from('question_ext_class').select('items').eq('question_id', id).maybeSingle(),
         ]);
         const user = authRes.data?.user;
         if (authRes.error || !user) {
@@ -71,6 +73,14 @@ export async function GET(req: NextRequest) {
             const rr = combined ? (lists.rerank || []) : [];
             const rrScore = new Map(rr.map(([q, s]) => [q, Number(s)]));
             hasRerank = rr.length > 0;
+            // [12/5] 확장 분류 — 코덱스가 「다름」·「그대로」로 본 후보는 확장 탭에서 빼고, 분류된 카드에 원본 대비 난이도·바꾼 방식을 붙인다.
+            //   분류는 확장 상위 10개(같은 단원 70~89점)만 했으므로 11위 이하 후보는 딱지 없이 그대로 둔다(「전체」 칸에만 잡힘).
+            //   재정렬을 다시 저장·삭제하면 DB 트리거가 그 문항 분류를 지운다(마이그레이션 20261205) → 낡은 분류가 새 후보를 가리지 않는다.
+            type Ext = { kind: string; level: string; change: string };
+            const extCls = new Map<string, Ext>();
+            for (const it of (Array.isArray(extRes.data?.items) ? extRes.data!.items : []) as any[]) {
+                if (Array.isArray(it) && typeof it[0] === 'string') extCls.set(it[0], { kind: String(it[1]), level: String(it[2]), change: String(it[3] || '') });
+            }
             const candIds = Array.from(new Set((combined ? [...rr, ...stmt, ...sol] : main).map(p => p[0])));
             const SEL = 'id, school, grade, year, semester, subject, unit, question_number, key_concepts, difficulty, source_db_id, question_type, is_off_curriculum, plain_text, equation_scripts';
             const [{ data: srcRow }, { data: rows, error: rowsError }, { data: typeRows }] = await Promise.all([
@@ -115,15 +125,17 @@ export async function GET(req: NextRequest) {
                         ? ss + so - 0.02 * Math.abs((Number(r.difficulty) || 5) - srcDiff) + 0.03 * tagHit
                         : shown) + typeBonus;
                     // 확장은 변형 짝과 재정렬 70~89점(「원리·흐름은 같고 설정이 바뀐 응용」)만. 70점 미만(핵심 추론이 다름)·재정렬 밖 후보는 탭에 안 낸다(12/4 검토 — 확장 상위 10개에 60점 이하가 섞인 문항 44%).
-                    const band = isVariant ? 'ext' : rrs === undefined ? 'other' : rrs >= 90 ? 'twin' : rrs >= 70 ? 'ext' : 'other';
-                    scored.push({ r, score, shown, isVariant, band });
+                    let band = isVariant ? 'ext' : rrs === undefined ? 'other' : rrs >= 90 ? 'twin' : rrs >= 70 ? 'ext' : 'other';
+                    const ext = band === 'ext' ? extCls.get(qid) : undefined;
+                    if (band === 'ext' && !isVariant && (ext?.kind === 'diff' || ext?.kind === 'same')) band = 'other';
+                    scored.push({ r, score, shown, isVariant, band, ext });
                 }
                 scored.sort((a, b) => b.score - a.score);
                 const seen = new Set<string>(); precomputed = [];
                 for (const x of scored) {
                     const k = sig(x.r); if (k.length > 1 && seen.has(k)) continue; seen.add(k);   // ② 후보끼리 같은 문제
                     const { plain_text, equation_scripts, ...pub } = x.r;   // 발문 텍스트는 응답에 싣지 않는다(스크래핑 우려)
-                    precomputed.push({ ...pub, similarity: x.shown, band: x.band, ...(x.isVariant ? { relation: 'variant' } : {}) });
+                    precomputed.push({ ...pub, similarity: x.shown, band: x.band, ...(x.isVariant ? { relation: 'variant' } : {}), ...(x.ext && x.band === 'ext' ? { ext: x.ext } : {}) });
                 }
                 // 계산 뒤 단원이 바뀌는 등으로 저장된 목록이 전부 걸러졌으면 실시간 검색으로 넘긴다
                 if (precomputed.length === 0 && candIds.length > 0) precomputed = null;
