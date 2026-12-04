@@ -15,10 +15,27 @@ interface SimilarQuestionsModalProps {
     onViewSolution?: (question: any) => void;
 }
 
+/** [12/4 대표] 탭 이름·설명 — 쌍둥이 = 재정렬 90점+(숫자·좌표만 바꾼 변형), 확장 = 그 아래(원리는 같고 설정이 바뀐 응용) */
+const TABS = [
+    { key: 'twin', label: '쌍둥이 문항', desc: '같은 구조, 수치만 다른 문항' },
+    { key: 'ext', label: '확장 문항', desc: '같은 원리, 새로운 설정의 문항' },
+] as const;
+type TabKey = typeof TABS[number]['key'];
+
+/** 카드 출처 한 줄 — 「2026 고2 1학기 중간 · 14번」 */
+function sourceLine(q: any): string {
+    const sem = String(q.semester || '').replace(/학기(중간|기말)/, '학기 $1');
+    const head = [q.year, q.grade, sem].filter(Boolean).join(' ');
+    return q.question_number ? `${head} · ${q.question_number}번` : head;
+}
+
 export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onToggleCart, onReplace, onViewSolution }: SimilarQuestionsModalProps) {
     const [questions, setQuestions] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    // 서버가 쌍둥이·확장으로 나눠 줬는지(재정렬된 문항만). 아니면 한 줄 목록.
+    const [split, setSplit] = useState(false);
+    const [tab, setTab] = useState<TabKey>('twin');
     // [유사 기준] 지금 임베딩(embedding)은 해설을 함께 담고 있어 실측 75%가 해설 = 사실상 '풀이 유사'.
     // 발문만의 임베딩(embedding_statement)을 따로 두어 사용자가 고르게 한다.
     const [basis, setBasis] = useState<'statement' | 'solution'>(DEFAULT_SIMILAR_BASIS);
@@ -57,6 +74,10 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                 }
                 if (data.success) {
                     setUsedBasis(data.basis ?? null);
+                    const isSplit = data.split === true;
+                    setSplit(isSplit);
+                    // 처음엔 쌍둥이 탭 — 쌍둥이가 없으면 확장 탭으로 연다
+                    if (isSplit) setTab((data.data || []).some((q: any) => q.band === 'twin') ? 'twin' : 'ext');
                     setQuestions(data.data);          // question_images: null → 카드는 스켈레톤으로 즉시
                     setLoading(false);
                     // 이미지는 한 번에 뒤따라 로드 (10개 ≤ API 상한 20)
@@ -82,13 +103,18 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
         fetchSimilar();
     }, [baseQuestion, basis]);
 
+    const twinList = questions.filter(q => q.band === 'twin');
+    const extList = questions.filter(q => q.band !== 'twin');
+    const shown = basis === 'statement' && split ? (tab === 'twin' ? twinList : extList) : questions;
+    const counts: Record<TabKey, number> = { twin: twinList.length, ext: extList.length };
+
     return (
         <div role="dialog" aria-modal="true" aria-label="유사 문항 검색" className="rd rd-overlay">
             <div className="rd-modal rd-modal-flush rd-modal-xl">
                 <div className="rd-sheet-handle" />
                 {/* Header */}
                 <div className="rd-modal-band rd-modal-head">
-                    <div style={{ minWidth: 0 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
                         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 10px' }}>
                             <h2 className="rd-modal-title">유사 문항 검색</h2>
                             <span className="rd-tag rd-tag-ink">
@@ -97,24 +123,46 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                         </div>
                         <p className="rd-modal-sub">
                             {basis === 'statement'
-                                ? '문제·풀이·개념을 함께 보고 숙제나 변형 연습으로 쓸 만한 문항을 고릅니다. 변형 회차가 있으면 맨 위에 둡니다.'
+                                ? '문제·풀이·개념을 함께 보고 숙제나 변형 연습으로 쓸 만한 문항을 고릅니다.'
                                 : '풀이가 비슷한 문항을 찾습니다 — 해결 방법이 닮은 문제.'}
                         </p>
-                        <div className="rd-seg rd-seg-inline" style={{ marginTop: 12 }}>
-                            {([
-                                ['statement', '추천'],   // [10/13] 발문+풀이+태그+난이도 합산(채점 56%→65%)
-                                ['solution', '풀이 유사'],
-                            ] as const).map(([key, label]) => (
-                                <button
-                                    key={key}
-                                    onClick={() => setBasis(key)}
-                                    disabled={loading}
-                                    className={basis === key ? 'is-on' : ''}
-                                >
-                                    {label}
-                                </button>
-                            ))}
+                        <div className="rd-simtab-row">
+                            {basis === 'statement' ? (
+                                // [12/4 대표] 쌍둥이·확장 두 탭 — 이름 아래 작은 설명. 재정렬 전 문항(split=false)은 탭 없이 한 줄 목록.
+                                (loading || split) ? (
+                                    <div role="tablist" aria-label="유사 문항 종류" className="rd-simtabs">
+                                        {TABS.map(t => (
+                                            <button
+                                                key={t.key}
+                                                role="tab"
+                                                aria-selected={tab === t.key}
+                                                onClick={() => setTab(t.key)}
+                                                disabled={loading}
+                                                className={`rd-simtab${tab === t.key ? ' is-on' : ''}`}
+                                            >
+                                                <span className="rd-simtab-name">
+                                                    {t.label}
+                                                    {!loading && <span className="rd-simtab-count">{counts[t.key]}</span>}
+                                                </span>
+                                                <span className="rd-simtab-desc">{t.desc}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                ) : <span />
+                            ) : <span />}
+                            <button
+                                onClick={() => setBasis(basis === 'statement' ? 'solution' : 'statement')}
+                                disabled={loading}
+                                className="rd-btn rd-btn-sm rd-simtab-alt"
+                            >
+                                {basis === 'statement' ? '풀이 유사로 찾기' : '쌍둥이·확장 문항으로 돌아가기'}
+                            </button>
                         </div>
+                        {basis === 'statement' && !loading && !split && questions.length > 0 && (
+                            <p style={{ margin: '8px 0 0', fontSize: 13, fontWeight: 600, color: 'var(--rd-sub)' }}>
+                                이 문항은 아직 쌍둥이·확장 구분 전이라 비슷한 순서대로 보여 드립니다.
+                            </p>
+                        )}
                         {/* 발문 임베딩이 아직 없는 문항이면 서버가 풀이 기준으로 되돌린다. 조용히 속이지 않는다. */}
                         {basis === 'statement' && usedBasis === 'solution' && !loading && (
                             <p style={{ margin: '8px 0 0', fontSize: 13, fontWeight: 700, color: '#8A4B00' }}>
@@ -167,29 +215,35 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                                 <strong>유사한 문제를 찾을 수 없습니다.</strong>
                                 <p style={{ margin: 0, fontSize: 14 }}>임베딩 데이터가 생성되지 않았거나, 유사도가 낮은 경우일 수 있습니다.</p>
                             </div>
+                        ) : shown.length === 0 ? (
+                            <div className="rd-empty">
+                                <strong>{tab === 'twin' ? '쌍둥이 문항이 없습니다.' : '확장 문항이 없습니다.'}</strong>
+                                <p style={{ margin: 0, fontSize: 14 }}>{tab === 'twin' ? '확장 문항 탭에서 같은 원리의 문항을 볼 수 있습니다.' : '쌍둥이 문항 탭을 확인해 보세요.'}</p>
+                            </div>
                         ) : (
                             <div className="rd-similar-grid">
-                                {questions.map((q, idx) => {
+                                {shown.map((q, idx) => {
                                     const inCart = !!cart.find(c => c.id === q.id);
-                                    const similarity = q.similarity ? Math.round(q.similarity * 100) : null;
 
                                     return (
                                         <div key={q.id} className="rd-similar-card">
                                             {/* Card Header for Similar Item */}
                                             <div className="rd-similar-card-head">
-                                                <div style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0 }}>
+                                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', minWidth: 0 }}>
                                                     <span className="rd-tag">
                                                         #{idx + 1}
                                                     </span>
-                                                    {q.relation === 'variant' ? (
+                                                    {q.relation === 'variant' && (
                                                         <span className="rd-tag rd-tag-ink" title="같은 회차의 변형 문항">변형</span>
-                                                    ) : similarity ? (
-                                                        <span className="rd-tag rd-tag-ink">
-                                                            {similarity}%
+                                                    )}
+                                                    {/* [12/4] 유사도 % 대신 출처 한 줄 — 확장 탭에서도 96% 가 떠서 헷갈렸다 */}
+                                                    <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                                                        <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--rd-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                            {q.school}
                                                         </span>
-                                                    ) : null}
-                                                    <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--rd-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
-                                                        {q.school}
+                                                        <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--rd-sub)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                            {sourceLine(q)}
+                                                        </span>
                                                     </span>
                                                 </div>
                                                 <div style={{ display: 'flex', gap: 6, flex: 'none' }}>

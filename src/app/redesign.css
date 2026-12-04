@@ -697,6 +697,19 @@ a.rd-exam-school:hover { color: var(--rd-ink); }
 .rd .rd-sec-title { margin: 0; font-size: 15px; font-weight: 800; color: var(--rd-text); }
 .rd .rd-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 100%; min-height: 200px; text-align: center; font-size: 15px; color: var(--rd-sub); }
 .rd .rd-empty strong { font-size: 16px; color: var(--rd-text); }
+/* [12/4 대표] 유사 창 쌍둥이·확장 탭 — 이름 + 개수, 아래 작은 설명 */
+.rd .rd-simtab-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.rd .rd-simtabs { display: flex; gap: 4px; padding: 4px; border-radius: 16px; background: var(--rd-panel); flex: 0 1 600px; min-width: 0; }
+.rd .rd-simtab { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 16px; border: 0; border-radius: 12px; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.rd .rd-simtab:disabled { cursor: default; }
+.rd .rd-simtab.is-on { background: #fff; box-shadow: 0 1px 3px rgba(23, 32, 44, 0.12); }
+.rd .rd-simtab-name { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; color: var(--rd-nav); }
+.rd .rd-simtab.is-on .rd-simtab-name { font-weight: 800; color: var(--rd-text); }
+.rd .rd-simtab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 11px; background: #E1E5EA; color: var(--rd-nav); font-size: 12px; font-weight: 800; }
+.rd .rd-simtab.is-on .rd-simtab-count { background: var(--rd-ink); color: #fff; }
+.rd .rd-simtab-desc { font-size: 12.5px; font-weight: 500; color: var(--rd-sub); }
+.rd .rd-simtab-alt { background: #fff; color: var(--rd-nav); box-shadow: inset 0 0 0 1px #DCE1E6; }
+.rd .rd-simtab-alt:hover { background: var(--rd-zone); }
 
 /* 중복 문항 제외 창 */
 .rd .rd-modal-dup { height: min(640px, calc(100dvh - 32px)); }
@@ -715,6 +728,10 @@ a.rd-exam-school:hover { color: var(--rd-ink); }
   .rd .rd-modal-xl, .rd .rd-modal-catalog, .rd .rd-modal-dup { height: 92dvh; }
   .rd .rd-storage-body { padding: 0 12px 12px; }
   .rd .rd-similar-grid { grid-template-columns: minmax(0, 1fr); }
+  .rd .rd-simtabs { flex-basis: 100%; }
+  .rd .rd-simtab { padding: 8px 10px; }
+  .rd .rd-simtab-name { font-size: 15px; }
+  .rd .rd-simtab-desc { font-size: 11.5px; }
 }
 
 /* 알림(토스트) — 화면 루트 밖(main 바로 아래)에 그려지므로 .rd 를 함께 붙인다. 담은 문항 막대 위로 띄운다.

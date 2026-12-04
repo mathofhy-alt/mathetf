@@ -55,6 +55,10 @@ export async function GET(req: NextRequest) {
         await admin.from('similar_click_log').insert({ question_id: id }).then(() => null, () => null);
         const isAdmin = user.email === 'mathofhy@naver.com';
         let precomputed: any[] | null = null;
+        // [12/4 대표] 쌍둥이 문항(같은 구조, 수치만 다름) / 확장 문항(같은 원리, 새 설정) 두 탭.
+        //   재정렬 점수 90+ = 쌍둥이(채점 기준이 「숫자·좌표만 바꾼 변형 90~100」), 그 아래 = 확장. 변형 회차 짝은 확장 맨 위.
+        //   재정렬 전 문항은 나누지 않는다 — 숫자 지운 문장 비교는 재정렬 판정과 최대 68%만 맞아(12/4 1,810쌍) 쓸 수 없었다.
+        let hasRerank = false;
         type Nb = [string, number] | [string, number, string];
         const lists: Record<string, Nb[]> = {};
         for (const r of (preRes.data || []) as any[]) lists[r.basis] = Array.isArray(r.neighbors) ? r.neighbors : [];
@@ -66,6 +70,7 @@ export async function GET(req: NextRequest) {
             const simS = new Map(stmt.map(([q, s]) => [q, Number(s)])), simO = new Map(sol.map(([q, s]) => [q, Number(s)]));
             const rr = combined ? (lists.rerank || []) : [];
             const rrScore = new Map(rr.map(([q, s]) => [q, Number(s)]));
+            hasRerank = rr.length > 0;
             const candIds = Array.from(new Set((combined ? [...rr, ...stmt, ...sol] : main).map(p => p[0])));
             const SEL = 'id, school, grade, year, semester, subject, unit, question_number, key_concepts, difficulty, source_db_id, question_type, is_off_curriculum, plain_text, equation_scripts';
             const [{ data: srcRow }, { data: rows, error: rowsError }, { data: typeRows }] = await Promise.all([
@@ -109,14 +114,14 @@ export async function GET(req: NextRequest) {
                         : (combined
                         ? ss + so - 0.02 * Math.abs((Number(r.difficulty) || 5) - srcDiff) + 0.03 * tagHit
                         : shown) + typeBonus;
-                    scored.push({ r, score, shown, isVariant });
+                    scored.push({ r, score, shown, isVariant, band: !isVariant && rrs !== undefined && rrs >= 90 ? 'twin' : 'ext' });
                 }
                 scored.sort((a, b) => b.score - a.score);
                 const seen = new Set<string>(); precomputed = [];
                 for (const x of scored) {
                     const k = sig(x.r); if (k.length > 1 && seen.has(k)) continue; seen.add(k);   // ② 후보끼리 같은 문제
                     const { plain_text, equation_scripts, ...pub } = x.r;   // 발문 텍스트는 응답에 싣지 않는다(스크래핑 우려)
-                    precomputed.push({ ...pub, similarity: x.shown, ...(x.isVariant ? { relation: 'variant' } : {}) });
+                    precomputed.push({ ...pub, similarity: x.shown, band: x.band, ...(x.isVariant ? { relation: 'variant' } : {}) });
                 }
                 // 계산 뒤 단원이 바뀌는 등으로 저장된 목록이 전부 걸러졌으면 실시간 검색으로 넘긴다
                 if (precomputed.length === 0 && candIds.length > 0) precomputed = null;
@@ -249,14 +254,20 @@ export async function GET(req: NextRequest) {
             results = results.filter((q: any) => q.unit === source.unit);
         }
 
-        results = results.slice(0, limit);
+        // [12/4] split=1(유사 창): 재정렬된 문항이면 쌍둥이·확장을 각각 limit 개까지. 그 밖(자동추가 limit=1·재정렬 전)은 예전처럼 앞에서 limit 개.
+        const split = searchParams.get('split') === '1' && !!precomputed && hasRerank;
+        if (split) {
+            results = [...results.filter((q: any) => q.band === 'twin').slice(0, limit), ...results.filter((q: any) => q.band !== 'twin').slice(0, limit)];
+        } else {
+            results = results.slice(0, limit);
+        }
 
         // [성능] meta=1 이면 이미지를 싣지 않고 즉시 반환 (모달이 카드 먼저 띄우고
         // 이미지는 /api/questions/images 로 따로 받음 → 스피너 시간 단축)
         const metaOnly = searchParams.get('meta') === '1';
         if (metaOnly) {
             results = results.map((q: any) => ({ ...q, question_images: null }));
-            return NextResponse.json({ success: true, data: results, basis });
+            return NextResponse.json({ success: true, data: results, basis, split });
         }
 
         // 5. RPC 결과를 그대로 사용, question_images만 별도 조회 후 merge
@@ -300,7 +311,8 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({
             success: true,
             data: results,
-            basis
+            basis,
+            split
         });
 
     } catch (e: any) {

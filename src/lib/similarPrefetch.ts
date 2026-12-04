@@ -26,7 +26,8 @@ export const DEFAULT_SIMILAR_BASIS: 'statement' | 'solution' = 'statement';
 
 export function fetchSimilarMeta(id: string, basis: 'statement' | 'solution' = DEFAULT_SIMILAR_BASIS): Promise<SimilarResult> {
     return remember(metaCache, `${id}|${basis}`,
-        () => fetch(`/api/pro/similar-questions?id=${id}&limit=10&meta=1&basis=${basis}`)
+        // [12/4] 추천(statement)은 split=1 — 쌍둥이·확장 각 10개(합 20 = 이미지 API 상한)
+        () => fetch(`/api/pro/similar-questions?id=${id}&limit=10&meta=1&basis=${basis}${basis === 'statement' ? '&split=1' : ''}`)
             .then(async r => ({ ok: r.ok, json: await r.json().catch(() => ({})) })),
         v => v.ok && v.json?.success);
 }
