@@ -1,7 +1,7 @@
 
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Loader2, Plus, Check } from 'lucide-react';
 import { DEFAULT_SIMILAR_BASIS, fetchSimilarImages, fetchSimilarMeta } from '@/lib/similarPrefetch';
 import QuestionRenderer from '@/components/QuestionRenderer';
@@ -36,6 +36,23 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
     // 서버가 쌍둥이·확장으로 나눠 줬는지(재정렬된 문항만). 아니면 한 줄 목록.
     const [split, setSplit] = useState(false);
     const [tab, setTab] = useState<TabKey>('twin');
+    const splitRef = useRef<HTMLDivElement>(null), listRef = useRef<HTMLDivElement>(null);
+    const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ twin: null, ext: null });
+    // [12/4 검토] 탭을 바꾸면 목록을 맨 위부터 — 데스크톱은 목록이, 휴대폰(900px 이하)은 바깥 칸이 스크롤된다
+    useEffect(() => {
+        const list = listRef.current, outer = splitRef.current;
+        if (list && list.scrollHeight > list.clientHeight) list.scrollTop = 0;
+        if (list && outer && outer.scrollHeight > outer.clientHeight) {
+            const gap = list.getBoundingClientRect().top - outer.getBoundingClientRect().top;
+            if (gap < 0) outer.scrollTop += gap;
+        }
+    }, [tab]);
+    const onTabKey = (e: React.KeyboardEvent) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+        e.preventDefault();
+        const next: TabKey = e.key === 'Home' ? 'twin' : e.key === 'End' ? 'ext' : tab === 'twin' ? 'ext' : 'twin';
+        setTab(next); tabRefs.current[next]?.focus();
+    };
     // [유사 기준] 지금 임베딩(embedding)은 해설을 함께 담고 있어 실측 75%가 해설 = 사실상 '풀이 유사'.
     // 발문만의 임베딩(embedding_statement)을 따로 두어 사용자가 고르게 한다.
     const [basis, setBasis] = useState<'statement' | 'solution'>(DEFAULT_SIMILAR_BASIS);
@@ -104,7 +121,7 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
     }, [baseQuestion, basis]);
 
     const twinList = questions.filter(q => q.band === 'twin');
-    const extList = questions.filter(q => q.band !== 'twin');
+    const extList = questions.filter(q => q.band === 'ext');
     const shown = basis === 'statement' && split ? (tab === 'twin' ? twinList : extList) : questions;
     const counts: Record<TabKey, number> = { twin: twinList.length, ext: extList.length };
 
@@ -128,14 +145,23 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                         </p>
                         <div className="rd-simtab-row">
                             {basis === 'statement' ? (
-                                // [12/4 대표] 쌍둥이·확장 두 탭 — 이름 아래 작은 설명. 재정렬 전 문항(split=false)은 탭 없이 한 줄 목록.
-                                (loading || split) ? (
-                                    <div role="tablist" aria-label="유사 문항 종류" className="rd-simtabs">
+                                // [12/4 대표] 쌍둥이·확장 두 탭 — 이름 아래 작은 설명. 재정렬 전 문항(split=false)은 탭 자리에 안내(같은 높이 — 화면이 흔들리지 않게).
+                                !loading && !split ? (
+                                    questions.length > 0
+                                        ? <div className="rd-simtabs rd-simtabs-note">이 문항은 아직 쌍둥이·확장 구분 전이라 비슷한 순서대로 보여 드립니다.</div>
+                                        : <span />
+                                ) : (
+                                    <div role="tablist" aria-label="유사 문항 종류" className="rd-simtabs" onKeyDown={onTabKey}>
                                         {TABS.map(t => (
                                             <button
                                                 key={t.key}
+                                                ref={el => { tabRefs.current[t.key] = el; }}
+                                                type="button"
                                                 role="tab"
+                                                id={`simtab-${t.key}`}
+                                                aria-controls="simtab-panel"
                                                 aria-selected={tab === t.key}
+                                                tabIndex={tab === t.key ? 0 : -1}
                                                 onClick={() => setTab(t.key)}
                                                 disabled={loading}
                                                 className={`rd-simtab${tab === t.key ? ' is-on' : ''}`}
@@ -148,7 +174,7 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                                             </button>
                                         ))}
                                     </div>
-                                ) : <span />
+                                )
                             ) : <span />}
                             <button
                                 onClick={() => setBasis(basis === 'statement' ? 'solution' : 'statement')}
@@ -158,11 +184,6 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                                 {basis === 'statement' ? '풀이 유사로 찾기' : '쌍둥이·확장 문항으로 돌아가기'}
                             </button>
                         </div>
-                        {basis === 'statement' && !loading && !split && questions.length > 0 && (
-                            <p style={{ margin: '8px 0 0', fontSize: 13, fontWeight: 600, color: 'var(--rd-sub)' }}>
-                                이 문항은 아직 쌍둥이·확장 구분 전이라 비슷한 순서대로 보여 드립니다.
-                            </p>
-                        )}
                         {/* 발문 임베딩이 아직 없는 문항이면 서버가 풀이 기준으로 되돌린다. 조용히 속이지 않는다. */}
                         {basis === 'statement' && usedBasis === 'solution' && !loading && (
                             <p style={{ margin: '8px 0 0', fontSize: 13, fontWeight: 700, color: '#8A4B00' }}>
@@ -180,7 +201,7 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                 </div>
 
                 {/* Body - Split View */}
-                <div className="rd-similar-split">
+                <div className="rd-similar-split" ref={splitRef}>
                     {/* Left Panel - Fixed Original Question */}
                     <div className="rd-similar-base">
                         <div style={{ padding: '16px 20px 0' }}>
@@ -199,7 +220,8 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                     </div>
 
                     {/* Right Panel - Scrollable Similar Questions */}
-                    <div data-modal-scroll className="rd-similar-list">
+                    <div data-modal-scroll className="rd-similar-list" ref={listRef}
+                        {...(basis === 'statement' && split ? { role: 'tabpanel', id: 'simtab-panel', 'aria-labelledby': `simtab-${tab}` } : {})}>
                         {loading ? (
                             <div className="rd-empty">
                                 <Loader2 size={36} className="animate-spin" style={{ color: 'var(--rd-ink)' }} />
@@ -241,7 +263,8 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                                                         <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--rd-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                             {q.school}
                                                         </span>
-                                                        <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--rd-sub)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                        {/* 좁은 카드에서 「· 14번」이 잘리지 않게 줄바꿈 허용(12/4 검토) */}
+                                                        <span title={sourceLine(q)} style={{ fontSize: 12, fontWeight: 500, color: 'var(--rd-sub)', lineHeight: 1.35 }}>
                                                             {sourceLine(q)}
                                                         </span>
                                                     </span>

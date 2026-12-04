@@ -708,6 +708,8 @@ a.rd-exam-school:hover { color: var(--rd-ink); }
 .rd .rd-simtab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 11px; background: #E1E5EA; color: var(--rd-nav); font-size: 12px; font-weight: 800; }
 .rd .rd-simtab.is-on .rd-simtab-count { background: var(--rd-ink); color: #fff; }
 .rd .rd-simtab-desc { font-size: 12.5px; font-weight: 500; color: var(--rd-sub); }
+.rd .rd-simtabs-note { min-height: 71px; box-sizing: border-box; align-items: center; padding: 12px 16px; font-size: 13px; font-weight: 600; color: var(--rd-sub); }
+.rd .rd-simtab:focus-visible { outline: 2px solid var(--rd-ink); outline-offset: 2px; }
 .rd .rd-simtab-alt { background: #fff; color: var(--rd-nav); box-shadow: inset 0 0 0 1px #DCE1E6; }
 .rd .rd-simtab-alt:hover { background: var(--rd-zone); }
 

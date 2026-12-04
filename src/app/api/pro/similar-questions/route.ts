@@ -114,7 +114,9 @@ export async function GET(req: NextRequest) {
                         : (combined
                         ? ss + so - 0.02 * Math.abs((Number(r.difficulty) || 5) - srcDiff) + 0.03 * tagHit
                         : shown) + typeBonus;
-                    scored.push({ r, score, shown, isVariant, band: !isVariant && rrs !== undefined && rrs >= 90 ? 'twin' : 'ext' });
+                    // 확장은 변형 짝과 재정렬 70~89점(「원리·흐름은 같고 설정이 바뀐 응용」)만. 70점 미만(핵심 추론이 다름)·재정렬 밖 후보는 탭에 안 낸다(12/4 검토 — 확장 상위 10개에 60점 이하가 섞인 문항 44%).
+                    const band = isVariant ? 'ext' : rrs === undefined ? 'other' : rrs >= 90 ? 'twin' : rrs >= 70 ? 'ext' : 'other';
+                    scored.push({ r, score, shown, isVariant, band });
                 }
                 scored.sort((a, b) => b.score - a.score);
                 const seen = new Set<string>(); precomputed = [];
@@ -257,9 +259,15 @@ export async function GET(req: NextRequest) {
         // [12/4] split=1(유사 창): 재정렬된 문항이면 쌍둥이·확장을 각각 limit 개까지. 그 밖(자동추가 limit=1·재정렬 전)은 예전처럼 앞에서 limit 개.
         const split = searchParams.get('split') === '1' && !!precomputed && hasRerank;
         if (split) {
-            results = [...results.filter((q: any) => q.band === 'twin').slice(0, limit), ...results.filter((q: any) => q.band !== 'twin').slice(0, limit)];
+            results = [...results.filter((q: any) => q.band === 'twin').slice(0, limit), ...results.filter((q: any) => q.band === 'ext').slice(0, limit)];
         } else {
             results = results.slice(0, limit);
+        }
+        // 실시간 검색(RPC) 결과에는 semester 가 없다 — 카드 출처 줄(「1학기 중간」)용으로 한 번 더 읽어 붙인다
+        if (!precomputed && results.length > 0) {
+            const { data: sems } = await admin.from('questions').select('id, semester').in('id', results.map((q: any) => q.id));
+            const semOf = new Map((sems || []).map((s: any) => [s.id, s.semester]));
+            results = results.map((q: any) => ({ ...q, semester: q.semester ?? semOf.get(q.id) ?? null }));
         }
 
         // [성능] meta=1 이면 이미지를 싣지 않고 즉시 반환 (모달이 카드 먼저 띄우고
