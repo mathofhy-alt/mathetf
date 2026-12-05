@@ -47,7 +47,7 @@ export function resolveScope(catalog: CatalogDb[], requested: unknown, mockSlug?
         return toScopeRule(db);
     });
     if(mockSlug){
-        const link=typeof mockSlug==='string'?(mockLinks as Record<string,{source:string;grade?:string|null;dbIds:string[]}>)[mockSlug]:null;
+        const link=typeof mockSlug==='string'&&Object.prototype.hasOwnProperty.call(mockLinks,mockSlug)?(mockLinks as Record<string,{source:string;grade?:string|null;dbIds:string[]}>)[mockSlug]:null;
         if(!link||!link.dbIds.every(id=>ids.includes(id)))throw new Error('선택한 모의고사 회차와 자료가 일치하지 않습니다. 회차 제한을 해제하거나 원래 자료를 선택해주세요.');
         return [{sources:[link.source],...(link.grade?{grade:link.grade}:{})}];
     }

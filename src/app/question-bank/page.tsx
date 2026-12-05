@@ -125,6 +125,11 @@ export default function QuestionBankPage() {
     const [currentPage, setCurrentPage] = useState(1);
     const [totalQuestions, setTotalQuestions] = useState(0);
     const [countIsEstimate, setCountIsEstimate] = useState(false);
+    // [12/5] 전체·유형별 검색은 문항을 먼저 받고 개수는 뒤따라 받는다(서버 countPending). 그 사이엔 불러온 수에 '+' 를 붙여 보여 준다.
+    const [countPending, setCountPending] = useState(false);
+    // 이번 결과의 개수를 따로 받았는가 — 개수 배지 폭을 처음부터 넓게 잡아, 개수가 도착할 때 머리줄이 두 줄로 바뀌며 카드가 밀리지 않게 한다(휴대폰·태블릿 폭)
+    const [countSplit, setCountSplit] = useState(false);
+    const [catalogFailed, setCatalogFailed] = useState(false);   // 자료 목록을 못 불러옴 — 「문제 DB가 없습니다」 대신 그 사실을 안내한다
     const itemsPerPage = 50;
 
     // Toast 알림 시스템
@@ -155,6 +160,7 @@ export default function QuestionBankPage() {
     const [searchSortBy, setSearchSortBy] = useState<'type' | 'exam'>('type');
     const searchSortRef = useRef<'type' | 'exam'>('type');
     const searchRequestToken = useRef(0);
+    const countRequestToken = useRef(0);   // 개수만 따로 받는 요청 — 새 검색(1쪽)이 시작되면 이전 검색의 늦은 개수를 버린다
     const [typeDefs, setTypeDefs] = useState<TypeDefinitions>({});
     const [collapsedTypeGroups, setCollapsedTypeGroups] = useState<Set<string>>(new Set());
     const typeGroups = useMemo(() => indexQuestionTypeGroups(questions), [questions]);
@@ -170,6 +176,9 @@ export default function QuestionBankPage() {
     }, [questions]);
     const [loadingMore, setLoadingMore] = useState(false);
     const [hasMoreTypes, setHasMoreTypes] = useState(false);
+    // 검색 결과 개수 문구 — 개수를 아직 못 받았으면 불러온 수에 '+'
+    //   (개수를 끝내 못 받았어도 더 불러올 것이 없으면 불러온 수가 곧 전체다)
+    const totalLabel = countPending ? `${questions.length.toLocaleString()}문항${hasMoreTypes ? '+' : ''}` : `${countIsEstimate ? '약 ' : ''}${totalQuestions.toLocaleString()}문항`;
     useEffect(() => {
         try {
             if (localStorage.getItem('qb_search_sort_by') === 'exam') {
@@ -214,7 +223,6 @@ export default function QuestionBankPage() {
         } catch { showToast('옮기지 못했습니다.', 'error'); }
     };
     const mainScrollRef = useRef<HTMLDivElement>(null);
-    const [heroStats, setHeroStats] = useState({ questionCount: 0, schoolCount: 0 });
 
 
     // 해설/유사문항 모달 열릴 때 배경 스크롤 전체 차단
@@ -394,23 +402,8 @@ export default function QuestionBankPage() {
         return () => { document.body.style.overflow = ''; };
     }, []);
 
-    // Hero Stats: DB에서 실제 문제 수 / 학교 수 조회
-    useEffect(() => {
-        (async () => {
-            try {
-                const res = await fetch('/api/questions/facets');
-                const data = await res.json();
-                if (data.success) {
-                    setHeroStats({
-                        questionCount: data.count ?? 0,
-                        schoolCount: data.schoolCount ?? 0,
-                    });
-                }
-            } catch (e) {
-                console.error('Hero stats fetch error:', e);
-            }
-        })();
-    }, []);
+    // [12/5] 여기서 진입할 때마다 GET /api/questions/facets(문항 수·학교 수 통계)를 불렀는데 화면 어디서도 쓰지 않았다.
+    //   questions 정확 개수 세기 3번 + exam_materials 훑기로 1.1~1.4초짜리 조회였다 → 뺐다.
 
     const fetchMyPoints = async (userId: string) => {
         const { data, error } = await supabase.from('profiles').select('purchased_points, earned_points').eq('id', userId).single();
@@ -453,11 +446,13 @@ export default function QuestionBankPage() {
             const ready = result.data.filter((db: any) => !db.availability);
             const pending = result.data.filter((db: any) => db.availability);
             setPurchasedDbs(ready);
+            setCatalogFailed(false);
             setCatalogNotice(pending.length ? `${pending.length}개 자료는 문항 검수 또는 학년 정보 확인 중입니다. 준비된 자료만 선택할 수 있습니다.` : '');
             // 미선택 상태는 검색 시 전체 자료로 해석한다. 시작부터 모든 ID를 선택하면
             // 특정 분류를 '전체 선택'해도 다른 분류가 범위에 남는다.
             if (!restoredDraftRef.current && !new URLSearchParams(window.location.search).has('resume') && !hasEntryContext(new URLSearchParams(window.location.search))) setSelectedDbIds([]);
         } catch (error) {
+            setCatalogFailed(true);
             setCatalogNotice(error instanceof Error ? error.message : '자료 목록을 불러오지 못했습니다.');
         }
     };
@@ -562,6 +557,8 @@ export default function QuestionBankPage() {
         if (targetPage === 1) {
             setCurrentPage(1);
             setCollapsedTypeGroups(new Set());
+            setCountPending(false);   // 이전 검색의 '개수 기다리는 중' 표시가 새 검색(실패 포함)에 남지 않게
+            setCountSplit(false);
             lastSearchDbIds.current = dbFilter;
             lastSearchFilters.current = advancedFilters;
         }
@@ -571,19 +568,27 @@ export default function QuestionBankPage() {
         // (서버에서 페이지 상한 + IP 속도제한으로 대량 스크래핑 방지)
         // [성능 2026-10-01] 서버는 자료 id 만 쓴다(resolveScope). 예전엔 자료 설명을 통째로 보내
         // '전체' 검색 한 번에 1.1MB 를 올렸다(휴대폰에서 체감). id 만 보내면 ~80KB.
-        const selectedDbs = dbFilter.length > 0 ? purchasedDbs.filter(d => dbFilter.includes(d.id)).map(d => d.id) : [];
+        // [12/5] ① includes 로 고르면 5,739 × 5,739 번 비교(누를 때마다 76ms, 느린 기기 0.4초 멈춤) → Set.
+        //   ② 쓸 수 있는 자료를 전부 고른 검색(미선택 포함)은 id 5,739개(224KB)를 올리지 않고 whole 표시만 보낸다 — 서버가 같은 목록으로 채운다.
+        const wanted = new Set<string>(dbFilter);
+        const pickedDbs: string[] = dbFilter.length > 0 ? purchasedDbs.filter(d => wanted.has(d.id)).map(d => d.id) : [];
+        const whole = pickedDbs.length > 0 && pickedDbs.length === purchasedDbs.length;
+        const searchBody = {
+            selectedDbs: whole ? [] : pickedDbs,
+            whole,
+            purchasedDbsCount: purchasedDbs.length,
+            excludedQuestionIds,
+            advancedFilters: { ...advancedFilters, sortBy },
+            page: targetPage,
+            splitCount: true,
+        };
+        const countToken = targetPage === 1 ? ++countRequestToken.current : countRequestToken.current;
 
         try {
             const res = await fetch('/api/questions/search', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    selectedDbs,
-                    purchasedDbsCount: purchasedDbs.length,
-                    excludedQuestionIds,
-                    advancedFilters: { ...advancedFilters, sortBy },
-                    page: targetPage,
-                }),
+                body: JSON.stringify(searchBody),
             });
             const result = await res.json();
             if (searchRequestToken.current !== requestToken) return;
@@ -606,6 +611,24 @@ export default function QuestionBankPage() {
             if (result.count !== null && result.count !== undefined) {
                 setTotalQuestions(result.count);
                 setCountIsEstimate(Boolean(result.countIsEstimate));
+                setCountPending(false);
+            } else if (result.countPending && targetPage === 1) {
+                // 문항은 왔고 개수는 따로 받는다. 한 번 실패하면 1.5초 뒤 한 번 더, 그래도 안 되면 '+' 표시로 남는다(검색 자체는 정상).
+                setCountPending(true);
+                setCountSplit(true);
+                const askCount = (triesLeft: number) => {
+                    fetch('/api/questions/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...searchBody, countOnly: true }) })
+                        .then(r => r.json())
+                        .then(c => {
+                            if (countRequestToken.current !== countToken) return;
+                            if (!c?.success || typeof c.count !== 'number') throw new Error('count');
+                            setTotalQuestions(c.count);
+                            setCountIsEstimate(Boolean(c.countIsEstimate));
+                            setCountPending(false);
+                        })
+                        .catch(() => { if (triesLeft > 0 && countRequestToken.current === countToken) window.setTimeout(() => { if (countRequestToken.current === countToken) askCount(triesLeft - 1); }, 1500); });
+                };
+                askCount(1);
             }
             if (targetPage === 1) setHasSearched(true);
             if (data.length === 0 && targetPage === 1) {
@@ -633,6 +656,8 @@ export default function QuestionBankPage() {
     };
 
     const handleSearch = () => {
+        // [12/5] 자료 목록이 오기 전(진입 직후 0.7~1초)에 누르면 '사용할 수 있는 문제 DB가 없습니다' 가 잘못 떴다 — 단추도 그동안 막아 둔다
+        if (!isDbInitialized) { showToast('자료 목록을 불러오는 중입니다. 잠시 후 다시 눌러주세요.', 'info'); return; }
         if(entryFailure&&!selectedDbIds.length){showToast('진입한 범위에 출제 자료가 없습니다. 자료를 직접 선택하거나 전체 검색으로 전환해주세요.','error');return;}
         // [퍼널 2026-08-29] 예전엔 DB 미선택이면 토스트만 띄우고 막았다.
         // 로그를 붙여 재보니 도구 진입 29명 중 8명(28%)이 첫 동작에서 여기서 튕겼다.
@@ -647,6 +672,11 @@ export default function QuestionBankPage() {
             ? selectedDbIds
             : purchasedDbs.map((d: any) => d.id);
 
+        if (effectiveDbIds.length === 0 && catalogFailed) {
+            // [12/5] 목록 요청이 실패한 것이지 자료가 없는 것이 아니다 — 아래 안내('문제 DB가 없습니다')가 잘못 뜨던 경우
+            showToast('자료 목록을 불러오지 못했습니다. 새로고침한 뒤 다시 시도해주세요.', 'error');
+            return;
+        }
         if (effectiveDbIds.length === 0) {
             // 정말로 쓸 수 있는 DB 가 하나도 없는 경우 — 고르라고 해봐야 고를 게 없다
             logQb('qb_search', 'blocked:empty_catalog');
@@ -1738,10 +1768,10 @@ export default function QuestionBankPage() {
                                     setShowMobileSidebar(false);
                                     setShowStorageModal(false);
                                 }}
-                                disabled={loading}
+                                disabled={loading || !isDbInitialized}
                                 className="w-full py-3 bg-[#1B7E7A] text-white font-bold rounded-xl shadow-md hover:bg-[#166B68] disabled:opacity-60 transition flex items-center justify-center gap-2"
                             >
-                                <span>{loading ? '문항 검색 중…' : '조건 검색하기'}</span>
+                                <span>{!isDbInitialized ? '자료 목록 불러오는 중…' : loading ? '문항 검색 중…' : '조건 검색하기'}</span>
                             </button>
                         </div>
                     </div>
@@ -1777,7 +1807,7 @@ export default function QuestionBankPage() {
                                 <h2 className="hidden sm:block sm:text-2xl font-bold text-gray-800 truncate">
                                     {selectedDbIds.length > 0 ? '문항 고르기' : '전체 문제 검색'}
                                 </h2>
-                                {(loading || hasSearched) && <span role="status" className="inline-flex shrink-0 rounded-full bg-[#E8F6F5] px-2.5 py-1 text-xs font-bold text-[#1B7E7A]">{loading ? '검색 중…' : <><span className="sm:hidden">{countIsEstimate ? '약 ' : ''}{totalQuestions.toLocaleString()}문항</span><span className="hidden sm:inline">검색 결과 {countIsEstimate ? '약 ' : ''}{totalQuestions.toLocaleString()}문항</span></>}</span>}
+                                {(loading || hasSearched) && <span role="status" className={`inline-flex shrink-0 rounded-full bg-[#E8F6F5] px-2.5 py-1 text-xs font-bold text-[#1B7E7A] ${countSplit && !loading ? 'min-w-[6.5rem] justify-center sm:min-w-[10.75rem]' : ''}`}>{loading ? '검색 중…' : <><span className="sm:hidden">{totalLabel}</span><span className="hidden sm:inline">검색 결과 {totalLabel}</span></>}</span>}
                             </div>
                             <div className="flex gap-1.5 sm:gap-2 items-center">
                                 {/* 카드 크기(열 수) 토글 — lg 이상에서만 의미 있음 */}
@@ -1942,7 +1972,7 @@ export default function QuestionBankPage() {
                         </div>
                         <span>① {sourceScopeLabel}</span><span className="text-[#A9B8D2]">→</span>
                         <span>② 조건 {activeFilterCount > 0 ? `${activeFilterCount}개 적용` : '선택 사항'}</span><span className="text-[#A9B8D2]">→</span>
-                        <span>③ {hasSearched ? `결과 ${countIsEstimate ? '약 ' : ''}${totalQuestions.toLocaleString()}문항에서 담기` : '검색 후 문항 담기'}</span>
+                        <span>③ {hasSearched ? `결과 ${totalLabel}에서 담기` : '검색 후 문항 담기'}</span>
                         <a href="/guide" className="ml-auto underline underline-offset-2 hover:text-[#1B7E7A]">출제 방법</a>
                     </div>}
 
@@ -2002,7 +2032,7 @@ export default function QuestionBankPage() {
                                                     {typeGroup.unit || '단원 미정'} · {typeGroup.code ? (typeDefs[typeDefinitionKey(typeGroup.unit, typeGroup.code)]?.name || `유형 ${typeGroup.code}`) : '유형 미분류'}
                                                 </span>
                                                 {/* 불러온 개수다 — 마지막 묶음이고 더 불러올 문항이 남았으면 '+' (전체 개수로 오해하지 않게) */}
-                                                <span className="shrink-0 text-xs text-[#278581]">· {typeGroup.count}문항{typeGroup.start + typeGroup.count >= questions.length && questions.length < totalQuestions ? '+' : ''}</span>
+                                                <span className="shrink-0 text-xs text-[#278581]">· {typeGroup.count}문항{typeGroup.start + typeGroup.count >= questions.length && (countPending ? hasMoreTypes : questions.length < totalQuestions) ? '+' : ''}</span>
                                             </button>
                                         </h3>
                                     )}
