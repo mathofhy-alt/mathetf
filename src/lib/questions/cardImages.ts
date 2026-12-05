@@ -28,7 +28,8 @@ export async function loadCardImages(
     const [withSolutions, { data: listed, error: listError }, { data: privRows, error: privError }] = await Promise.all([
         opts.withSolutions,
         supabase.from('question_images').select('question_id, id, original_bin_id, format, created_at').in('question_id', ids).order('created_at', { ascending: true }),
-        supabase.from('questions').select('id, work_status, source_db_id').in('id', ids).neq('work_status', 'sorted'),
+        // 공개(sorted)가 아닌 것 + 상태가 비어 있는 것(NULL) — neq 만 쓰면 NULL 이 빠져 막히지 않는다(운영 쪽 그림 API 가 쓰던 조건 그대로)
+        supabase.from('questions').select('id, work_status, source_db_id').in('id', ids).or('work_status.neq.sorted,work_status.is.null'),
     ]);
     if (listError) throw listError;
     if (privError) throw privError;
