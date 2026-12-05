@@ -15,7 +15,7 @@ type ImageRow = { question_id?: string; original_bin_id: string | null };
 
 export const isCapture = (bin: string | null) => !!bin && (bin.startsWith('MANUAL_') || bin.startsWith('AUTO_'));
 export const isSolutionCapture = (bin: string | null) => !!bin && (bin.startsWith('MANUAL_S_') || bin.startsWith('AUTO_S_'));
-const isQuestionCapture = (bin: string | null) => isCapture(bin) && !isSolutionCapture(bin);
+export const isQuestionCapture = (bin: string | null) => isCapture(bin) && !isSolutionCapture(bin);
 
 /** 한 문항의 이미지 목록을 위 규칙대로 거른다 */
 export function trimQuestionImages<T extends ImageRow>(rows: T[], withSolutions: boolean): T[] {

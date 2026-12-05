@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { memberOnly } from '@/lib/requireMember';
-import { stripPrivate } from '@/lib/questions/privateDb';
 import { createAdminClient } from '@/utils/supabase/server-admin';
-import { canSeeSolutions, trimQuestionImages, trimPreviewImages } from '@/lib/questions/imageAccess';
+import { canSeeSolutions } from '@/lib/questions/imageAccess';
+import { loadCardImages } from '@/lib/questions/cardImages';
 import { createClient } from '@/utils/supabase/server';
 import { previewAccess } from '@/lib/predictAccess';
 import { BundleError } from '@/lib/planBundles';
@@ -12,8 +12,8 @@ export const dynamic = 'force-dynamic';
 /**
  * POST /api/questions/images
  *
- * 검색 결과 카드의 이미지 지연 로딩용.
- * - /api/questions/search 는 메타데이터만 반환(카드 즉시 표시) → 이미지는 이 라우트가 청크로 공급.
+ * 카드 이미지 공급용(장바구니 보충·유사 문항·다시 받기 등). 검색 결과는 12/5 부터 /api/questions/search 응답에 그림 정보가 같이 실려 오고,
+ * 그쪽이 못 실었을 때(실패·지연)만 화면이 이 라우트로 청크를 받는다. 읽는 본문은 lib/questions/cardImages (두 라우트 공용).
  * - 검색 라우트와 동일한 보안 수준: 서비스 롤 + 요청당 ID 상한 + IP 속도제한.
  */
 
@@ -70,46 +70,9 @@ export async function POST(req: NextRequest) {
         // 그런데 한글 원본 그림(BMP·PNG base64)까지 같이 보내 응답의 98%가 버려지고 있었다
         // (실측: 문항 50개에 원본 그림 1MB, 실제 쓰는 캡쳐 주소 15KB).
         // → 먼저 data 없이 목록만 읽고 거른 뒤(lib/questions/imageAccess), 남은 행의 data 만 읽는다.
-        // [보안 2026-10-02] 해설 캡쳐는 로그인한 사람에게만 — 세션 확인은 목록 조회와 동시에 해서 지연이 없다.
-        const [withSolutions, { data: listed, error: listError }] = await Promise.all([
-            canSeeSolutions(),
-            supabase
-                .from('question_images')
-                .select('question_id, id, original_bin_id, format, created_at')
-                .in('question_id', ids)
-                .order('created_at', { ascending: true }),
-        ]);
-        if (listError) throw listError;
-        // 회원 전용 개인DB 문항 그림은 쓸 수 있는 사람에게만 (10/6)
-        // [10/7] 공개(sorted)가 아닌 문항은 전부 막고, 전용(private)만 쓸 수 있는 사람에게 연다 — 등록 대기(pending) 시중교재 보호
-        const { data: privRows, error: privError } = await supabase.from('questions').select('id, work_status, source_db_id').in('id', ids).or('work_status.neq.sorted,work_status.is.null');
-        if (privError) throw privError;
-        const blocked = new Set<string>();
-        if (privRows?.length) {
-            const ok = new Set((await stripPrivate(privRows.filter(r => r.work_status === 'private'))).map(r => r.id));
-            for (const r of privRows) if (!ok.has(r.id)) blocked.add(r.id);
-        }
-        const { data: questionRows, error: questionError } = await supabase.from('questions')
-            .select('id, content_xml').in('id', ids);
-        if (questionError) throw questionError;
-        const xmlById = new Map((questionRows || []).map(q => [q.id, q.content_xml || '']));
-        const byQuestion: Record<string, any[]> = {};
-        for (const r of listed || []) if (!blocked.has(r.question_id)) (byQuestion[r.question_id] = byQuestion[r.question_id] || []).push(r);
-        const keep = Object.entries(byQuestion).flatMap(([id, rows]) => withSolutions && !body?.preview ? trimQuestionImages(rows, true) : trimPreviewImages(rows, xmlById.get(id) || ''));
-        const dataById: Record<string, string> = {};
-        for (let i = 0; i < keep.length; i += 100) {
-            const { data: rows, error } = await supabase.from('question_images').select('id, data').in('id', keep.slice(i, i + 100).map(r => r.id));
-            if (error) throw error;
-            for (const r of rows || []) dataById[r.id] = r.data;
-        }
-        const data = keep.map(({ created_at, ...r }) => ({ ...r, data: dataById[r.id] ?? '' }));
-
-        // 요청한 모든 ID에 대해 키를 보장 (이미지 없는 문제 = 빈 배열 → 클라가 '로딩 끝'으로 인식)
-        const images: Record<string, any[]> = {};
-        for (const id of ids) images[id] = [];
-        for (const row of data || []) {
-            (images[row.question_id] = images[row.question_id] || []).push(row);
-        }
+        // [보안 2026-10-02] 해설 캡쳐는 이용권이 있는 사람에게만 — 권한 확인은 목록 조회와 동시에 해서 지연이 없다.
+        // [12/5] 읽는 본문은 lib/questions/cardImages 로 옮겼다(검색 응답에도 같은 그림 정보를 싣는다). 규칙은 그대로.
+        const images = await loadCardImages(supabase, ids, { withSolutions: canSeeSolutions(), preview: !!body?.preview });
         return NextResponse.json({ success: true, images });
     } catch (e: any) {
         if (e instanceof BundleError) return NextResponse.json({ success: false, images: {}, error: e.message, needPass: e.needPass }, { status: e.status });

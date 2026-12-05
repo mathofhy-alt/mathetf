@@ -161,6 +161,14 @@ export default function QuestionBankPage() {
     const searchSortRef = useRef<'type' | 'exam'>('type');
     const searchRequestToken = useRef(0);
     const countRequestToken = useRef(0);   // 개수만 따로 받는 요청 — 새 검색(1쪽)이 시작되면 이전 검색의 늦은 개수를 버린다
+    // [12/5] 자료 목록이 오기 전에 누른 「전체」 검색(아무것도 안 고름)은 목록이 필요 없다 — 자료 id 대신 이 표시 하나를 범위로 넘긴다(서버엔 whole 로 간다).
+    //   진입 문맥(?school= 등)·이어하기가 있으면 목록이 와야 범위가 정해지므로 해당하지 않는다(earlyWholeOk).
+    const WHOLE_SCOPE = '__whole__';
+    const [earlyWholeOk, setEarlyWholeOk] = useState(false);
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        setEarlyWholeOk(!params.has('resume') && !hasEntryContext(params));
+    }, []);
     const [typeDefs, setTypeDefs] = useState<TypeDefinitions>({});
     const [collapsedTypeGroups, setCollapsedTypeGroups] = useState<Set<string>>(new Set());
     const typeGroups = useMemo(() => indexQuestionTypeGroups(questions), [questions]);
@@ -241,6 +249,8 @@ export default function QuestionBankPage() {
     // Personal DB State
     const [purchasedDbs, setPurchasedDbs] = useState<any[]>([]);
     const [selectedDbIds, setSelectedDbIds] = useState<string[]>([]);
+    // 자료 목록 없이 검색해도 되는가 — 진입 문맥·이어하기가 없고(earlyWholeOk), 초안 복원이 끝났고(복원된 선택이 있으면 selectedDbIds 에 들어와 있다), 아무것도 안 골랐을 때
+    const canSearchWithoutCatalog = earlyWholeOk && draftReady && selectedDbIds.length === 0;
     const sourceScopeLabel = selectedDbIds.length === 0 || (purchasedDbs.length > 100 && selectedDbIds.length / purchasedDbs.length >= 0.99)
         ? '전체 출제자료' : `출제자료 ${selectedDbIds.length}개`;
     // 마지막 검색이 실제로 쓴 DB 범위. 미선택('전체 문제 검색')일 때 페이징이 범위를 잃지 않게 한다.
@@ -527,7 +537,8 @@ export default function QuestionBankPage() {
 
     // [10/25 대표] 교재(내 개인DB)만 고른 검색은 기본이 시험별(교재 번호순) — 유형별은 학교 기출용 기본값.
     //   보기 선택은 교재/기출 따로 기억한다(교재에서 유형별을 고른 사람은 교재에서만 유형별).
-    const isTextbookScope = (ids: string[] | undefined) => !!ids?.length && ids.every(id => purchasedDbs.find((d: any) => d.id === id)?.private);
+    const privateDbIdSet = useMemo(() => new Set<string>(purchasedDbs.filter((d: any) => d.private).map((d: any) => d.id)), [purchasedDbs]);   // [12/5] find 를 id 마다 돌면 묶음 수 × 자료 수
+    const isTextbookScope = (ids: string[] | undefined) => !!ids?.length && ids.every(id => privateDbIdSet.has(id));
     const sortKeyFor = (ids: string[] | undefined) => isTextbookScope(ids) ? 'qb_search_sort_by_textbook' : 'qb_search_sort_by';
     const preferredSort = (ids: string[] | undefined): 'type' | 'exam' => {
         let v: string | null = null; try { v = localStorage.getItem(sortKeyFor(ids)); } catch { }
@@ -570,9 +581,10 @@ export default function QuestionBankPage() {
         // '전체' 검색 한 번에 1.1MB 를 올렸다(휴대폰에서 체감). id 만 보내면 ~80KB.
         // [12/5] ① includes 로 고르면 5,739 × 5,739 번 비교(누를 때마다 76ms, 느린 기기 0.4초 멈춤) → Set.
         //   ② 쓸 수 있는 자료를 전부 고른 검색(미선택 포함)은 id 5,739개(224KB)를 올리지 않고 whole 표시만 보낸다 — 서버가 같은 목록으로 채운다.
+        const wholeEarly = dbFilter.length === 1 && dbFilter[0] === WHOLE_SCOPE;   // 자료 목록이 오기 전에 시작한 「전체」 검색
         const wanted = new Set<string>(dbFilter);
-        const pickedDbs: string[] = dbFilter.length > 0 ? purchasedDbs.filter(d => wanted.has(d.id)).map(d => d.id) : [];
-        const whole = pickedDbs.length > 0 && pickedDbs.length === purchasedDbs.length;
+        const pickedDbs: string[] = wholeEarly ? [] : dbFilter.length > 0 ? purchasedDbs.filter(d => wanted.has(d.id)).map(d => d.id) : [];
+        const whole = wholeEarly || (pickedDbs.length > 0 && pickedDbs.length === purchasedDbs.length);
         const searchBody = {
             selectedDbs: whole ? [] : pickedDbs,
             whole,
@@ -596,9 +608,10 @@ export default function QuestionBankPage() {
                 throw new Error(result.error || '데이터베이스 검색 중 오류가 발생했습니다.');
             }
             const data = result.data || [];
-            // [성능] 검색 응답엔 이미지가 없음 → 카드 골격(스켈레톤)을 즉시 띄우고,
-            // 이미지는 /api/questions/images 에서 청크 단위로 뒤따라 채운다.
-            const cards = data.map((q: any) => ({ ...q, question_images: null }));
+            // [성능] 예전엔 검색 응답에 이미지가 없어 카드 골격(스켈레톤)을 먼저 띄우고 /api/questions/images 에서 청크로 뒤따라 채웠다.
+            // [12/5] 서버가 그림 정보(images)를 같이 실어 보내면 바로 쓴다 — 예전엔 항상 따로 받았다(왕복 한 번, 0.3~0.6초). 없으면(옛 서버·실패) 예전처럼 따로 받는다.
+            const embedded: Record<string, any[]> | null = result.images && typeof result.images === 'object' ? result.images : null;
+            const cards = data.map((q: any) => ({ ...q, question_images: embedded ? (embedded[q.id] ?? []) : null }));
             setQuestions(prev => {
                 if (!append) return cards;
                 const loadedIds = new Set(prev.map(q => q.id));
@@ -607,7 +620,7 @@ export default function QuestionBankPage() {
             setTypeDefs(prev => append ? { ...prev, ...result.typeDefs } : result.typeDefs || {});
             setHasMoreTypes(data.length === itemsPerPage);
             setCurrentPage(targetPage);
-            loadImagesProgressively(data.map((q: any) => q.id), append);
+            if (!embedded) loadImagesProgressively(data.map((q: any) => q.id), append);
             if (result.count !== null && result.count !== undefined) {
                 setTotalQuestions(result.count);
                 setCountIsEstimate(Boolean(result.countIsEstimate));
@@ -656,8 +669,15 @@ export default function QuestionBankPage() {
     };
 
     const handleSearch = () => {
-        // [12/5] 자료 목록이 오기 전(진입 직후 0.7~1초)에 누르면 '사용할 수 있는 문제 DB가 없습니다' 가 잘못 떴다 — 단추도 그동안 막아 둔다
-        if (!isDbInitialized) { showToast('자료 목록을 불러오는 중입니다. 잠시 후 다시 눌러주세요.', 'info'); return; }
+        // [12/5] 자료 목록 없이도 되는 검색: 아무것도 안 고른 「전체」 검색(진입 문맥·이어하기 없음)은 자료 id 가 필요 없다(서버엔 whole 표시로 간다).
+        //   그래서 목록이 오기 전(진입 직후 0.7~1초, 전용 교재가 많은 계정은 더 길다)이나 목록 요청이 실패한 뒤에도 그대로 보낸다.
+        //   범위를 골랐거나 진입 문맥이 있으면 목록이 와야 하므로 기다리게 한다(예전엔 이때 '사용할 수 있는 문제 DB가 없습니다' 가 잘못 떴다).
+        //   단추의 막힘 판정(canSearchWithoutCatalog)과 같은 값을 쓴다.
+        const withoutCatalog = (!isDbInitialized || catalogFailed) && canSearchWithoutCatalog;
+        if (!isDbInitialized && !withoutCatalog) {
+            showToast('자료 목록을 불러오는 중입니다. 잠시 후 다시 눌러주세요.', 'info');
+            return;
+        }
         if(entryFailure&&!selectedDbIds.length){showToast('진입한 범위에 출제 자료가 없습니다. 자료를 직접 선택하거나 전체 검색으로 전환해주세요.','error');return;}
         // [퍼널 2026-08-29] 예전엔 DB 미선택이면 토스트만 띄우고 막았다.
         // 로그를 붙여 재보니 도구 진입 29명 중 8명(28%)이 첫 동작에서 여기서 튕겼다.
@@ -668,7 +688,8 @@ export default function QuestionBankPage() {
         // 그래서 미선택이면 보유 DB 전체를 넘긴다 — 사용자가 '전체 선택' 버튼을 누른 것과 똑같은 요청이라
         // 노출되는 문항이 늘지 않는다. 무료 기간이 끝나 purchasedDbs 가 '구매한 것' 으로 좁혀지면
         // 이 경로도 자동으로 그만큼만 검색한다.
-        const effectiveDbIds = selectedDbIds.length > 0
+        const effectiveDbIds = withoutCatalog ? [WHOLE_SCOPE]
+            : selectedDbIds.length > 0
             ? selectedDbIds
             : purchasedDbs.map((d: any) => d.id);
 
@@ -684,8 +705,8 @@ export default function QuestionBankPage() {
             return;
         }
 
-        logQb('qb_db_select', `dbs:${effectiveDbIds.length}`);
-        logQb('qb_search', selectedDbIds.length > 0 ? `dbs:${effectiveDbIds.length}` : `all:${effectiveDbIds.length}`);
+        logQb('qb_db_select', withoutCatalog ? 'dbs:early' : `dbs:${effectiveDbIds.length}`);
+        logQb('qb_search', withoutCatalog ? 'all:early' : selectedDbIds.length > 0 ? `dbs:${effectiveDbIds.length}` : `all:${effectiveDbIds.length}`);
         setHasSearched(false);
         setIsFilterCollapsed(true);
         // 이전 결과를 아래까지 본 상태에서도 새 검색의 로딩과 첫 카드를 바로 보여준다.
@@ -1529,7 +1550,8 @@ export default function QuestionBankPage() {
                                 onItemSelect={handleStorageItemSelect}
                                 onGroupSelect={(items, select) => {
                                     const ids = items.map(i => i.reference_id || i.id);
-                                    setSelectedDbIds(prev => select ? [...new Set([...prev, ...ids])] : prev.filter(id => !ids.includes(id)));
+                                    const idSet = new Set(ids);
+                                    setSelectedDbIds(prev => select ? [...new Set([...prev, ...ids])] : prev.filter(id => !idSet.has(id)));
                                 }}
                                 onGetViewItems={setCurrentExamItems}
                                 cart={cart} cartIds={cartIdSet}
@@ -1572,13 +1594,15 @@ export default function QuestionBankPage() {
                                         const allDbIds = currentExamItems
                                             .filter(i => i.type === 'personal_db')
                                             .map(i => i.reference_id || i.id);
-                                        const allSelected = allDbIds.length > 0 && allDbIds.every(id => selectedDbIds.includes(id));
+                                        const pickedIdSet = new Set(selectedDbIds);   // [12/5] 탭 전체가 선택돼 있으면 그릴 때마다 탭 크기 × 선택 수를 비교했다
+                                        const allSelected = allDbIds.length > 0 && allDbIds.every(id => pickedIdSet.has(id));
                                         // [10/17] 다른 탭에서 고른 것은 건드리지 않는다 — 예전엔 '이 탭만 전체 선택'이 다른 탭 선택을 지웠다
                                         //   (대표: 내신 몇 개·사관 몇 개·전국연합 몇 개를 섞어 고르려는데 탭을 바꾸면 앞의 것이 사라짐)
                                         return (
                                             <button
                                                 onClick={() => {
-                                                    setSelectedDbIds(prev => allSelected ? prev.filter(id => !allDbIds.includes(id)) : [...new Set([...prev, ...allDbIds])]);
+                                                    const tabIdSet = new Set(allDbIds);
+                                                    setSelectedDbIds(prev => allSelected ? prev.filter(id => !tabIdSet.has(id)) : [...new Set([...prev, ...allDbIds])]);
                                                 }}
                                                 className={`rd-btn rd-btn-sm ${allSelected ? 'rd-btn-tint rd-btn-on' : 'rd-btn-gray'}`}
                                             >
@@ -1639,7 +1663,8 @@ export default function QuestionBankPage() {
                                 onClick={() => {
                                     if (storageModalMode === 'db') {
                                         setShowStorageModal(false);
-                                        const chosen = purchasedDbs.filter(db => selectedDbIds.includes(db.id));
+                                        const chosenIds = new Set(selectedDbIds);
+                                        const chosen = purchasedDbs.filter(db => chosenIds.has(db.id));
                                         setEntryLabel(chosen.length === 1 ? chosen[0].title : chosen.length ? `선택한 자료 ${chosen.length}개` : '전체 자료에서 검색');
                                         setEntryFailure(false);
                                         if (filterState?.mockSlug) { setFilterState((f:any) => ({...f, mockSlug:undefined})); setFilterVersion(v => v + 1); }
@@ -1768,10 +1793,10 @@ export default function QuestionBankPage() {
                                     setShowMobileSidebar(false);
                                     setShowStorageModal(false);
                                 }}
-                                disabled={loading || !isDbInitialized}
+                                disabled={loading || (!isDbInitialized && !canSearchWithoutCatalog)}
                                 className="w-full py-3 bg-[#1B7E7A] text-white font-bold rounded-xl shadow-md hover:bg-[#166B68] disabled:opacity-60 transition flex items-center justify-center gap-2"
                             >
-                                <span>{!isDbInitialized ? '자료 목록 불러오는 중…' : loading ? '문항 검색 중…' : '조건 검색하기'}</span>
+                                <span>{!isDbInitialized && !canSearchWithoutCatalog ? '자료 목록 불러오는 중…' : loading ? '문항 검색 중…' : '조건 검색하기'}</span>
                             </button>
                         </div>
                     </div>
@@ -2522,7 +2547,7 @@ export default function QuestionBankPage() {
                     <AutoGenModal
                         initialFilters={regenerateItem?.filters||filterState}
                         onClose={() => {setShowAutoModal(false);setRegenerateItem(null);}}
-                        selectedDbs={purchasedDbs.filter(db => (regenerateItem?.dbIds||selectedDbIds).includes(db.id))}
+                        selectedDbs={(() => { const want = new Set<string>(regenerateItem?.dbIds || selectedDbIds); return purchasedDbs.filter(db => want.has(db.id)); })()}
                         excludedQuestionIds={regenerateItem?regenerateItem.ids:[...excludedQuestionIds, ...cart.map(q => q.id)]}
                         includeOffCurriculum={(regenerateItem?.filters||filterState)?.includeOffCurriculum === true}
                         maxCount={regenerateItem?MAX_CART_SIZE:Math.max(0, MAX_CART_SIZE - cart.length)}

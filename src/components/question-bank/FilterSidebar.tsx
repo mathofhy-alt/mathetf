@@ -123,7 +123,8 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
             });
 
             if (purchasedDbs) {
-                const selectedDbs = purchasedDbs.filter(d => selectedDbIds.includes(d.id));
+                const selectedIdSet = new Set(selectedDbIds);   // [12/5] includes 는 자료를 다 고르면 5,739 × 5,739 번 비교
+                const selectedDbs = purchasedDbs.filter(d => selectedIdSet.has(d.id));
 
                 if (selectedDbs.length > 0) {
                     // 필터 옵션(과목/단원/개념)은 서버(/api/questions/facets)에서 조회. (아래 fetch)

@@ -92,7 +92,7 @@ export default function MockGrid({ kind, pool, selectedIds, onGroupSelect, cart,
                 body: JSON.stringify({ selectedDbs: [id], purchasedDbsCount: 0, advancedFilters: { includeOffCurriculum: true }, page: 1 }),
             }).then(r => r.json()).then(j => {
                 if (!j?.success) throw new Error(j?.error || 'fail');
-                const list: Q[] = (j.data || []).map((q: Q) => ({ ...q, question_images: null }));
+                const list: Q[] = (j.data || []).map((q: Q) => ({ ...q, question_images: j.images?.[q.id] ?? null }));   // [12/5] 검색 응답에 실려 온 그림을 그대로 쓴다(없으면 예전처럼 나중에 받는다)
                 setRounds(r => ({ ...r, [id]: list }));
                 return list;
             }).catch(e => { delete loading.current[id]; setRounds(r => ({ ...r, [id]: 'error' })); throw e; });

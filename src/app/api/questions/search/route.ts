@@ -4,6 +4,8 @@ import { memberOnly } from '@/lib/requireMember';
 import { createAdminClient } from '@/utils/supabase/server-admin';
 import { resolveRequestScope, wholeCatalogIneligible, wholeWithPrivateSources } from '@/lib/questions/fastScope';
 import { typeDefinitionKey, type TypeDefinitions } from '@/lib/questions/type-groups';
+import { canSeeSolutions } from '@/lib/questions/imageAccess';
+import { loadCardImages } from '@/lib/questions/cardImages';
 
 export const dynamic = 'force-dynamic';
 
@@ -114,6 +116,8 @@ export async function POST(req: NextRequest) {
     const to = from + PAGE_SIZE_MAX - 1;
 
     const supabase = createAdminClient();
+    // [12/5] 카드 그림 정보도 이 응답에 같이 싣는다(아래 images). 해설 캡쳐 권한 확인은 검색과 동시에 돌려 지연이 없게 미리 시작해 둔다.
+    const solutionsAllowed: Promise<boolean> = countOnly === true ? Promise.resolve(false) : canSeeSolutions().catch(() => false);
     let resolved;
     const wholeRequest = whole === true;
     try { resolved = await resolveRequestScope(wholeRequest ? [] : selectedDbs, advancedFilters?.mockSlug, wholeRequest); }
@@ -139,9 +143,9 @@ export async function POST(req: NextRequest) {
     const typeSort = advancedFilters?.sortBy !== 'exam';
     const canSplitCount = !!wholeExcluded && typeSort;
     const wantCount = targetPage === 1 && !(splitCount === true && canSplitCount);
-    // [성능] 이미지(question_images)는 더 이상 검색 응답에 싣지 않는다.
+    // [성능] 한글 원본 그림(question_images 의 base64)은 검색 응답에 싣지 않는다. (12/5 부터 카드용 캡쳐 주소는 아래 images 로 같이 싣는다 — loadCardImages)
     // BMP 등 무거운 base64가 섞이면 응답이 수 MB로 커져 검색 체감속도가 들쭉날쭉하던 원인.
-    // 카드 골격은 이 메타데이터로 즉시 뜨고, 이미지는 /api/questions/images 가 청크로 따라간다.
+    // 예전엔 카드 골격을 이 메타데이터로 먼저 띄우고 이미지는 /api/questions/images 가 청크로 따라갔다.
     const SELECT_COLS = 'id, question_number, subject, grade, school, year, semester, difficulty, key_concepts, unit, work_status, source_db_id, question_type, is_off_curriculum';
     // [12/5] typed = question_bank_typed 로 부르는가(유형·발문 열이 있는 함수). 예전엔 유형별 보기만 이 함수를 썼고 시험별은
     //   question_bank_all / question_bank_candidates 를 직접 불렀다. 그 길은 ① 함수가 안 풀려 「전체」면 12만 행을 통째로 만들고
@@ -250,9 +254,22 @@ export async function POST(req: NextRequest) {
         //   1쪽이 꽉 차지 않았으면(50개 미만) 그 수가 곧 전체 개수라 따로 셀 필요가 없다.
         const rows = data || [];
         const firstPageIsAll = targetPage === 1 && !wantCount && rows.length < PAGE_SIZE_MAX;
+        // [12/5] 카드 그림(캡쳐 주소 등)을 같이 싣는다 — 예전엔 화면이 이 응답을 받은 뒤 /api/questions/images 로 한 번 더 왕복했다(0.3~0.6초).
+        //   규칙은 그 라우트와 같은 함수(loadCardImages)다. 실패하면 싣지 않고, 화면이 예전처럼 따로 받는다.
+        //   그림 단계가 2초를 넘기면(DB 가 느린 순간) 기다리지 않고 문항만 먼저 내준다 — 예전처럼 카드가 그림 때문에 늦어지지 않게.
+        let images: Record<string, any[]> | null = null;
+        if (rows.length) {
+            try {
+                images = await Promise.race([
+                    loadCardImages(supabase, rows.map(q => String(q.id)), { withSolutions: solutionsAllowed }),
+                    new Promise<null>(resolve => setTimeout(() => resolve(null), 2000)),
+                ]);
+            } catch (e) { console.error('[questions/search] images:', (e as Error)?.message); }
+        }
         return NextResponse.json({ success: true, data: rows, typeDefs,
             count: wantCount ? (count ?? 0) : firstPageIsAll ? rows.length : null, countIsEstimate: wantCount && (count ?? 0) > 1000,
-            ...(targetPage === 1 && !wantCount && !firstPageIsAll ? { countPending: true } : {}) });
+            ...(targetPage === 1 && !wantCount && !firstPageIsAll ? { countPending: true } : {}),
+            ...(images ? { images } : {}) });
     } catch (e: any) {
         console.error('[questions/search] error:', e);
         // 내부 오류 문구(e.message)는 내보내지 않는다(12/5)

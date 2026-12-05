@@ -78,8 +78,37 @@ export const subPattern = (dbSource: string) => likeEscape(dbSource + PATH_SEP) 
 
 type Bundle = { source: string; n: number };
 const bundleMemo = new Map<string, { at: number; list: Bundle[] }>();
-/** 교재 아래 묶음(전용으로 바뀐 문항만) — 문항 2~3천 행을 훑으니 10분 기억한다 */
+/**
+ * [12/5] 전용 문항의 묶음별 문항 수를 한 번에 받는다(private_bundle_counts, 20261205e). 10분 기억.
+ *   예전엔 교재마다 따로 문항을 훑어서, 전용 교재 37권이 전부 붙는 운영자 계정은 식은 인스턴스에서 자료 목록이 4초 걸렸다(조회 60번 안팎).
+ *   함수가 없거나 실패하면 null → 아래에서 예전처럼 교재마다 조회한다.
+ */
+let allBundleCounts: { at: number; ttl: number; value: Promise<Map<string, number> | null> } | null = null;
+function bundleCounts(): Promise<Map<string, number> | null> {
+    if (allBundleCounts && Date.now() - allBundleCounts.at < allBundleCounts.ttl) return allBundleCounts.value;
+    const value = (async () => {
+        try {
+            const { data, error } = await createAdminClient().rpc('private_bundle_counts');
+            if (error || !data || typeof data !== 'object') return null;
+            return new Map<string, number>(Object.entries(data as Record<string, number>).map(([source, n]) => [source, Number(n)]));
+        } catch { return null; }
+    })();
+    const entry = { at: Date.now(), ttl: 600_000, value };
+    allBundleCounts = entry;
+    void value.then(v => { if (!v) entry.ttl = 60_000; });   // 실패는 1분만 기억한다(그동안은 예전 길) — 교재마다 다시 부르지 않게
+    return value;
+}
+const bundleOrder = (a: Bundle, b: Bundle) => a.source.localeCompare(b.source, 'ko', { numeric: true });
+/** 교재 아래 묶음(전용으로 바뀐 문항만) — 10분 기억한다 */
 async function bundlesUnder(dbSource: string): Promise<Bundle[]> {
+    // 개수 표가 있으면 매번 거기서 걸러 쓴다(교재별 기억을 또 거치면 10분 + 10분으로 겹친다). 2,622줄 접두 비교라 1ms 안쪽.
+    const counts = await bundleCounts();
+    if (counts) {
+        const prefix = dbSource + PATH_SEP;   // 아래 like 조건(subPattern)과 같은 뜻: 「교재 이름 > 」으로 시작
+        const list: Bundle[] = [];
+        for (const [source, n] of counts) if (source.startsWith(prefix)) list.push({ source, n });
+        return list.sort(bundleOrder);
+    }
     const hit = bundleMemo.get(dbSource);
     if (hit && Date.now() - hit.at < 600_000) return hit.list;
     const sb = createAdminClient();
@@ -95,7 +124,7 @@ async function bundlesUnder(dbSource: string): Promise<Bundle[]> {
         for (const r of data || []) count.set(r.source_db_id, (count.get(r.source_db_id) || 0) + 1);
         if ((data || []).length < 1000) break;
     }
-    const list = [...count].map(([source, n]) => ({ source, n })).sort((a, b) => a.source.localeCompare(b.source, 'ko', { numeric: true }));
+    const list = [...count].map(([source, n]) => ({ source, n })).sort(bundleOrder);
     bundleMemo.set(dbSource, { at: Date.now(), list });
     return list;
 }
