@@ -106,6 +106,8 @@ async function bundlesUnder(dbSource: string): Promise<Bundle[]> {
     if (counts) {
         const prefix = dbSource + PATH_SEP;   // 아래 like 조건(subPattern)과 같은 뜻: 「교재 이름 > 」으로 시작
         const list: Bundle[] = [];
+        const root = counts.get(dbSource);   // 교재 이름 그대로인 묶음(서점 책 등) — 아래 예전 길의 rootCount 와 같다
+        if (root) list.push({ source: dbSource, n: root });
         for (const [source, n] of counts) if (source.startsWith(prefix)) list.push({ source, n });
         return list.sort(bundleOrder);
     }
