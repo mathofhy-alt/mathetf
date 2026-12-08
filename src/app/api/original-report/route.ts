@@ -75,10 +75,19 @@ export async function GET(req: NextRequest) {
         const { data: { user } } = await createClient().auth.getUser();
         if (!user) return NextResponse.json({ error: '로그인이 필요합니다.' }, { status: 401 });
         const admin = createAdminClient();
-        const { data, error } = await admin.from('exam_materials')
-            .select('id, school, exam_year, grade, semester, exam_type, subject, description, created_at')
-            .eq('content_type', '원본제보').eq('uploader_id', user.id).order('created_at', { ascending: false }).limit(1000);   // [11/2 대표] 100건이면 500건 넘게 올린 회원 목록이 잘린다
+        // [12/9 대표] 한 번에 1,000건까지만 읽어, 2,000건 넘게 올린 회원은 옛 신청이 목록에서 사라졌다(「1000개 리미트?」 건의).
+        //   이제 50건씩 나눠 준다 — 화면이 「더 보기」를 누를 때 다음 묶음을 받는다. 건수 제한 없음.
+        //   (전에는 채택된 줄 전부에 한글 파일 확인을 한꺼번에 돌려 요청 한 번에 질의가 수천 번 나갔다 — 그것도 묶음 크기만큼으로 준다)
+        const num = (k: string, d: number, max: number) => { const n = parseInt(req.nextUrl.searchParams.get(k) || '', 10); return Number.isFinite(n) && n >= 0 ? Math.min(n, max) : d; };
+        const offset = num('offset', 0, 1_000_000), limit = Math.max(1, num('limit', 50, 100));
+        const { data, error, count } = await admin.from('exam_materials')
+            .select('id, school, exam_year, grade, semester, exam_type, subject, description, created_at', { count: 'exact' })
+            .eq('content_type', '원본제보').eq('uploader_id', user.id)
+            .order('created_at', { ascending: false }).order('id', { ascending: false })   // 같은 시각에 올린 줄이 묶음 경계에서 빠지거나 겹치지 않게
+            .range(offset, offset + limit - 1);
         if (error) return NextResponse.json({ error: '제보 내역을 불러오지 못했습니다.' }, { status: 500 });
+        const total = count ?? (data || []).length;
+        const next = offset + (data || []).length < total && (data || []).length > 0 ? offset + (data || []).length : null;
         const ids = (data || []).map(r => r.id);
         // id 1,000개를 한 번에 넣으면 주소가 너무 길어진다 — 200개씩 나눠 묻는다
         const rewards: any[] = [];
@@ -104,7 +113,7 @@ export async function GET(req: NextRequest) {
                 typed: typed.get(r.id) ?? null,
             };
         }).filter(Boolean);
-        return NextResponse.json({ reports }, { headers: { 'Cache-Control': 'private, no-store' } });
+        return NextResponse.json({ reports, total, next }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
     const code = req.nextUrl.searchParams.get('code');
     if (code) {   // 학교를 고르면: 이미 있는/접수된 회차를 먼저 알려 줘 고를 수 없게 한다

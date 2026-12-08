@@ -12,11 +12,26 @@ export default function MyReports({ onOpenPurchases }: { onOpenPurchases?: () =>
     const [error, setError] = useState('');
     // [10/22] 신청이 수백 건인 회원(느티 선생님 300여 건)은 목록이 늦게 그려지며 아래 칸을 한참 밀어내, 휴대폰에서 화면이 휙 바뀌는 것처럼 보였다 — 처음엔 10건만
     const [shown, setShown] = useState(10);
-    useEffect(() => {
-        fetch('/api/original-report?mine=1', { cache: 'no-store' })
-            .then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error || '불러오지 못했습니다.'); setRows(j.reports || []); })
-            .catch(e => setError(e.message || '불러오지 못했습니다.'));
-    }, []);
+    // [12/9 대표] 서버가 50건씩 나눠 준다(전에는 1,000건에서 잘렸다) — 「더 보기」가 받아 둔 것을 다 쓰면 다음 묶음을 받는다
+    const [total, setTotal] = useState(0);
+    const [next, setNext] = useState<number | null>(null);
+    const [busy, setBusy] = useState(false);
+    const load = async (offset: number) => {
+        const r = await fetch(`/api/original-report?mine=1&offset=${offset}`, { cache: 'no-store' });
+        const j = await r.json(); if (!r.ok) throw new Error(j.error || '불러오지 못했습니다.');
+        setRows(prev => { const have = new Set((prev || []).map(x => x.id)); return [...(prev || []), ...(j.reports || []).filter((x: any) => !have.has(x.id))]; });
+        setTotal(j.total || 0); setNext(typeof j.next === 'number' ? j.next : null);
+    };
+    useEffect(() => { load(0).catch(e => setError(e.message || '불러오지 못했습니다.')); }, []);
+    const more = async () => {
+        if (busy) return;
+        if (rows && shown + 20 > rows.length && next !== null) {
+            setBusy(true);
+            try { await load(next); } catch { setBusy(false); return; }   // 못 받으면 그대로 두고 다시 누르게
+            setBusy(false);
+        }
+        setShown(n => n + 20);
+    };
     if (error) return <div className="rd-my-empty is-error" role="alert"><p>{error}</p></div>;
     if (!rows) return <div className="rd-my-empty" role="status"><p className="rd-my-muted">불러오는 중…</p></div>;
     if (rows.length === 0) return (
@@ -60,7 +75,7 @@ export default function MyReports({ onOpenPurchases }: { onOpenPurchases?: () =>
                     {row.typed?.status === 'working' && <p className="rd-my-req-wait">채택됐어요. 한글 파일로 타이핑하는 중이에요 — 완성되면 여기와 구매 내역에서 받을 수 있어요.</p>}
                 </li>
             ))}
-            {rows.length > shown && <li className="rd-my-more"><button type="button" className="rd-btn rd-btn-block" onClick={() => setShown(n => n + 20)}>더 보기 ({rows.length - shown}건 남음)</button></li>}
+            {(rows.length > shown || next !== null) && <li className="rd-my-more"><button type="button" className="rd-btn rd-btn-block" disabled={busy} onClick={more}>{busy ? '불러오는 중…' : `더 보기 (${Math.max(Math.max(total, rows.length) - Math.min(shown, rows.length), 1).toLocaleString()}건 남음)`}</button></li>}
         </ul>
     );
 }
