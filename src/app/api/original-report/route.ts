@@ -85,6 +85,8 @@ export async function GET(req: NextRequest) {
             .eq('content_type', '원본제보').eq('uploader_id', user.id)
             .order('created_at', { ascending: false }).order('id', { ascending: false })   // 같은 시각에 올린 줄이 묶음 경계에서 빠지거나 겹치지 않게
             .range(offset, offset + limit - 1);
+        // 전체 건수보다 뒤를 달라고 하면(목록을 보는 사이 줄이 줄었을 때) PostgREST 가 416(PGRST103)으로 답한다 — 오류가 아니라 「더 없음」
+        if (error && error.code === 'PGRST103') return NextResponse.json({ reports: [], total: offset, next: null }, { headers: { 'Cache-Control': 'private, no-store' } });
         if (error) return NextResponse.json({ error: '제보 내역을 불러오지 못했습니다.' }, { status: 500 });
         const total = count ?? (data || []).length;
         const next = offset + (data || []).length < total && (data || []).length > 0 ? offset + (data || []).length : null;
