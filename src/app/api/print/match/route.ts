@@ -6,6 +6,7 @@ import { generateEmbedding } from '@/lib/embeddings';
 import { unitVariants, SUBJECT_UNITS } from '@/lib/curriculum';
 import { findOriginals, screen, screenByNumbers, stemOf, type OriginalHit } from '@/lib/print-original';
 import { rankBySyllables, syllableQuery, SYLLABLE_MATCH } from '@/lib/print-syllable';
+import { rerankCandidates, rerankStem } from '@/lib/print-rerank';
 import { previewAccess } from '@/lib/predictAccess';
 import { recordBundleSelection, ownedBundleReceipt, BundleError } from '@/lib/planBundles';
 
@@ -126,7 +127,7 @@ export async function POST(req: NextRequest) {
         //   숫자만 바꾼 같은 틀 기출을 그다음에 준다. 유사문제 검색과 동시에 돌리고, 실패해도 유사문제는 그대로 간다.
         //   ⚠ 처음엔 임베딩 가까운 40개만 대조했는데 원본이 그 안에 못 들어와 10개 중 3개만 찾았다(실측) →
         //     단원 전체 발문(question_statement)을 글자로 먼저 거르고, 상위 10개만 해설 뺀 발문으로 숫자까지 대조한다.
-        const origTask = (async (): Promise<{ originals: OriginalHit[]; origRows: any[]; failed?: boolean }> => {
+        const origTask = (async (): Promise<{ originals: OriginalHit[]; origRows: any[]; looseIds?: string[]; failed?: boolean }> => {
             try {
                 if (!reading.verbatim) return { originals: [], origRows: [] };
                 // [11/5 대표] 음절 순서 찾기를 먼저 — 한 글자씩 맞춰 보고, 교재가 문장을 바꿨으면 몇 음절 달라도 잡는다
@@ -135,7 +136,7 @@ export async function POST(req: NextRequest) {
                     const pool = await stmtPool(admin, us);
                     const hits = rankBySyllables(syllQuery, pool, 10).filter((h) => h.score >= SYLLABLE_MATCH);
                     const top = Array.from(new Set([...hits.map((h) => h.id), ...screen(reading.verbatim, pool, 10), ...screenByNumbers(reading.verbatim, pool, 10)]));
-                    if (!top.length) return { originals: [] as OriginalHit[], origRows: [] as any[] };
+                    if (!top.length) return { originals: [] as OriginalHit[], origRows: [] as any[], looseIds: [] as string[] };
                     const { data: xs } = await within(admin.from('questions')
                         .select('id, unit, difficulty, subject, grade, school, year, semester, question_number, source_db_id, key_concepts, content_xml')
                         .in('id', top).eq('work_status', 'sorted'), 8000, '원본 대조');
@@ -144,9 +145,14 @@ export async function POST(req: NextRequest) {
                     const known = new Set(found.map((o) => o.id));
                     const live = new Set(rows.map((x) => x.id));
                     // 숫자까지 같은 원본은 위 대조가 가린다. 나머지 음절 일치는 '같은 틀'로, 합쳐 3개까지
-                    const originals = [...found, ...hits.filter((h) => !known.has(h.id) && live.has(h.id)).slice(0, Math.max(0, 3 - found.length))
+                    //   [12/8] 끌어올린 점수(loose)는 '같은 틀'로 단정하지 않는다 — 새로 지은 문제가 수식만 다른 엉뚱한 기출 3개에 「찾았다」로 나왔다(실측).
+                    //     그런 문항은 후보로만 넘겨 사진과 다시 비교한다(아래 「세 갈래 후보」)
+                    //     읽은 단원 밖에서 글자만 겹친 것도 마찬가지 — 로그부등식 문제에 문장 틀이 같은 지수부등식 기출이 '같은 틀'로 잡혀 유사문제가 전부 지수부등식으로 나왔다
+                    const unitOf = new Map(rows.map((x) => [x.id, x.unit]));
+                    const trusted = (h: { id: string; loose?: boolean }) => !h.loose && (!reading.unit || units.includes(unitOf.get(h.id)));
+                    const originals = [...found, ...hits.filter((h) => trusted(h) && !known.has(h.id) && live.has(h.id)).slice(0, Math.max(0, 3 - found.length))
                         .map((h) => ({ id: h.id, kind: 'sameFrame' as const, numScore: 0, textScore: h.score }))];
-                    return { originals, origRows: rows.map(({ content_xml, ...r }) => r) };
+                    return { originals, origRows: rows.map(({ content_xml, ...r }) => r), looseIds: hits.filter((h) => !trusted(h) && !known.has(h.id) && live.has(h.id)).map((h) => h.id) };
                 };
                 const first = await tryUnits(units);
                 // 정확한 원본을 찾을 때까지 넓힌다 — 잘못 읽은 단원에서 '같은 틀'만 잡고 멈추면 진짜 원본을 놓친다(11/5 실제 스캔 배재고 1번)
@@ -161,8 +167,24 @@ export async function POST(req: NextRequest) {
             }
         })();
 
+        // [12/8 대표] DB 에 없는 문제용 「발문 임베딩」 후보 — 받아쓴 원문을 DB 발문 임베딩(embedding_statement)과 같은 얼개로 감싸 찾는다.
+        //   요약 임베딩(위 match_predict)과 동시에 돌리고, 원본을 못 찾았을 때만 쓴다. 실패해도 나머지는 그대로 간다.
+        const stmtTask: Promise<any[]> = (async () => {
+            if (!reading.verbatim) return [];
+            const tagNames = reading.tags.length ? reading.tags : reading.concepts;
+            const subj = reading.unit ? UNIT_TO_SUBJECT[reading.unit] : '';
+            const text = `${tagNames.length ? `[핵심개념태그: ${tagNames.join(', ')}]\n` : ''}[과목: ${subj || '수학'}] ${reading.verbatim.replace(/\s+/g, ' ')}`;
+            const { embedding: sv } = await within(generateEmbedding(text.slice(0, 8000)), 8000, '발문 임베딩');
+            const { data: rows, error } = await within(admin.rpc('match_questions_statement', {
+                query_embedding: '[' + sv.join(',') + ']', match_threshold: 0, match_count: 20, filter_exclude_id: null, target_unit: null,
+            }), 10000, '발문 검색');
+            if (error) throw error;
+            return (rows || []) as any[];
+        })().catch((e) => { console.error('[print/match] 발문 검색 실패(무시):', String(e).slice(0, 120)); return [] as any[]; });
+
         let searchFailed = false as boolean;
-        let data = await search(units).catch((e) => { searchFailed = true; console.error('[print/match] 유사 검색 실패(무시):', String(e).slice(0, 120)); return [] as any[]; });
+        // 150개 — 같은 유형 태그가 붙은 후보를 이 안에서 거른다(아래 「세 갈래 후보」). 같은 단원·난이도대를 정확히 줄 세우는 함수라 개수만 늘어난다
+        let data = await search(units, minDiff, maxDiff, 150).catch((e) => { searchFailed = true; console.error('[print/match] 유사 검색 실패(무시):', String(e).slice(0, 120)); return [] as any[]; });
 
         // 결과가 0건이면 '같은 과목의 다른 단원'까지만 넓힌다 — 전 과목으로 넓히면
         // 결이 안 맞는 문제가 섞인다(그래서 전체 폴백을 걷어냈다).
@@ -184,8 +206,8 @@ export async function POST(req: NextRequest) {
         }
 
         // 원본·같은 틀을 맨 앞에(출처 편중 제한 밖) → 그 뒤에 유사문제 want 개(출처 편중 방지)
-        const { originals, origRows, failed: origFailed } = await within(origTask, Math.max(8000, 50000 - (Date.now() - startedAt)), '원본 찾기')
-            .catch(() => ({ originals: [] as OriginalHit[], origRows: [] as any[], failed: true }));
+        const { originals, origRows, looseIds = [], failed: origFailed } = await within(origTask, Math.max(8000, 50000 - (Date.now() - startedAt)), '원본 찾기')
+            .catch(() => ({ originals: [] as OriginalHit[], origRows: [] as any[], looseIds: [] as string[], failed: true }));
         const byId = new Map(origRows.map((r: any) => [r.id, r]));
         const picked: any[] = originals.filter((o) => byId.has(o.id)).map((o) => ({ ...byId.get(o.id), match: o.kind }));
         const pinned = new Set(picked.map((q) => q.id));
@@ -207,6 +229,54 @@ export async function POST(req: NextRequest) {
                 console.error('[print/match] 저장된 유사 목록 실패(무시):', String(e).slice(0, 120));
             }
         }
+        // [12/8 대표] DB 에서 못 찾은 문제 — 세 갈래 후보(발문 임베딩+가장 가까운 문항의 저장 목록 · 같은 유형 태그 · 요약 임베딩)를 모아
+        //   제미나이가 사진과 비교해 다시 고른다(print-rerank.ts, 눈 채점 「딱 맞는 유형」 20% → 64%). 실패·시간 부족이면 모은 순서 그대로.
+        let pooled = false;
+        if (!picked.length) {
+            try {
+                const st = await stmtTask;
+                const stTop = [...st.filter((q) => units.includes(q.unit)), ...st.filter((q) => !units.includes(q.unit))];
+                let seed: string[] = [];
+                if (stTop[0]) {
+                    const { data: nb } = await within(admin.from('question_similar').select('basis, neighbors').eq('question_id', stTop[0].id).in('basis', ['rerank', 'statement']), 6000, '씨앗 목록');
+                    const lists = Object.fromEntries((nb || []).map((r: any) => [r.basis, Array.isArray(r.neighbors) ? r.neighbors : []]));
+                    seed = [stTop[0].id, ...((lists.rerank?.length ? lists.rerank : lists.statement) || []).map((x: any) => x[0])].slice(0, 8);
+                }
+                const tagSet = new Set(reading.tags);
+                const byTag = tagSet.size ? (data || []).filter((q: any) => (Array.isArray(q.key_concepts) ? q.key_concepts : []).some((t: any) => tagSet.has(String(t).replace(/^#+/, '')))).slice(0, 8).map((q: any) => q.id) : [];
+                // looseIds = 한글 뼈대만 겹친 기출(같은 틀일 수도, 전혀 다른 문제일 수도) — 후보로 넣어 사진과 비교시킨다
+                const lanes: string[][] = [looseIds.slice(0, 6), seed, byTag, (data || []).slice(0, 8).map((q: any) => q.id), stTop.slice(0, 5).map((q) => q.id)];
+                const order: string[] = [];
+                for (let i = 0; i < 8 && order.length < 24; i++) for (const lane of lanes) {
+                    const id = lane[i];
+                    if (id && !order.includes(id) && order.length < 24) order.push(id);
+                }
+                if (order.length) {
+                    const { data: rows, error } = await within(admin.from('questions')
+                        .select('id, unit, difficulty, subject, grade, school, year, semester, question_number, source_db_id, key_concepts, content_xml')
+                        .in('id', order).eq('work_status', 'sorted'), 8000, '후보 발문');
+                    if (error) throw error;
+                    const m = new Map((rows || []).map((r: any) => [r.id, r]));
+                    const live = order.filter((id) => m.has(id));
+                    // 운영 제한 60초 — 이미 오래 걸렸으면 다시 고르기를 건너뛴다
+                    const ranked = live.length >= 2 && Date.now() - startedAt < 38000
+                        ? await rerankCandidates(image, mimeType, live.map((id) => ({ id, stem: rerankStem(m.get(id).content_xml || '') })), Math.min(live.length, want + 4))
+                        : null;
+                    const finalOrder = ranked ? [...ranked, ...live.filter((id) => !ranked.includes(id))] : live;
+                    const per: Record<string, number> = {};
+                    for (const id of finalOrder) {
+                        if (picked.length >= want) break;
+                        const { content_xml, ...q } = m.get(id);
+                        const k = q.source_db_id || '?';
+                        if ((per[k] || 0) >= 2) continue;
+                        per[k] = (per[k] || 0) + 1; picked.push(q); pinned.add(id);
+                    }
+                    pooled = picked.length > 0;
+                }
+            } catch (e) {
+                console.error('[print/match] 세 갈래 후보 실패(무시):', String(e).slice(0, 120));
+            }
+        }
         const perSource: Record<string, number> = {};
         for (const q of (data || [])) {
             if (picked.length >= limit) break;
@@ -222,7 +292,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
             receiptId,
             reading: { unit: reading.unit, concepts: reading.concepts, difficulty: reading.difficulty },
-            candidates: picked,
+            // 다시 고른 순서를 화면이 그대로 쓰도록 유사도 값을 뺀다(화면 기본 정렬이 유사도 순 — 값이 없으면 받은 순서 그대로)
+            candidates: pooled ? picked.map(({ similarity, ...q }: any) => q) : picked,
             // 넓혀서 찾았으면 화면에 알린다 — 같은 단원이 아니라는 걸 숨기면
             // '이상한 문제가 나온다'로만 보인다(8/22 사용자 제보의 실체).
             widened,

@@ -37,9 +37,16 @@ const unescape = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').re
 /** content_xml 에서 해설(ENDNOTE)을 뺀 발문 — 수식(SCRIPT)은 숫자 비교에 필요해서 남긴다 */
 export function stemOf(xml: string): string {
     const s = (xml || '').replace(/<ENDNOTE\b[\s\S]*?<\/ENDNOTE>/gi, '');
-    const withEq = s.replace(/<EQUATION\b[\s\S]*?<SCRIPT>([\s\S]*?)<\/SCRIPT>[\s\S]*?<\/EQUATION>/gi, (_, m) => ` ${m} `);
+    // [12/8] 한글 수식에는 숫자가 한 글자씩 띄어 적힌 것이 있다({1 6} over {3}, 0 . 4 3 3 2 — DB 문항의 약 1%) → 붙여야 받아쓰기의 16·0.4332 와 같은 숫자가 된다
+    //   (실측: 사관학교 문항 2개가 숫자 0.89·0.59 로 떨어져 원본이 '같은 틀'로만 잡혔다)
+    const joinDigits = (m: string) => m.replace(/(\d)\s*\.\s*(?=\d)/g, '$1.').replace(/(\d)\s+(?=\d)/g, '$1');
+    const withEq = s.replace(/<EQUATION\b[\s\S]*?<SCRIPT>([\s\S]*?)<\/SCRIPT>[\s\S]*?<\/EQUATION>/gi, (_, m) => ` ${joinDigits(m)} `);
     return unescape(withEq.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 }
+
+// [12/8] 숫자가 하나도 없는 문제(벡터·집합·명제의 ㄱㄴㄷ 등, DB 의 약 0.5%)는 숫자로 원본을 가릴 수 없다 → 수식의 문자(A, B, a, b …)로 대신 잰다.
+//   받아쓰기는 LaTeX(\vec{AB}), DB 는 한글 수식(vec {rm AB})이라 명령어(\로 시작·소문자 두 글자 이상·LEFT 류)를 빼고 낱글자만 센다
+const letters = (t: string) => bag(t.replace(/\\[a-zA-Z]+/g, ' ').replace(/(?<![A-Za-z])(LEFT|RIGHT|LEQ|GEQ|NEQ|OVER|SQRT|TIMES)(?![A-Za-z])/g, ' ').replace(/[a-z]{2,}/g, ' ').match(/[A-Za-z]/g) || []);
 
 export type OriginalKind = 'original' | 'sameFrame';
 export interface OriginalHit { id: string; kind: OriginalKind; numScore: number; textScore: number }
@@ -58,7 +65,11 @@ export function findOriginals(verbatim: string, stems: { id: string; stem: strin
     const nb = nums(body(verbatim)), byId = new Map(stems.map((x) => [x.id, x.stem]));
     //   글이 있는 문제도 발문 숫자가 달라지면 원본이 아니다(11/5 실제 스캔: 「곡선 위의 점 … 접선의 기울기」 선지만 같은 다른 학교 문제를 원본으로 잡았음)
     const bodyOk = (s: { id: string }, min: number) => dice(nb, nums(body(byId.get(s.id) || ''))) >= min;
-    const orig = scored.find((s) => shortText ? s.numScore >= 0.95 && bodyOk(s, 0.95) : s.numScore >= 0.9 && s.textScore >= 0.85 && (size(nb) === 0 || bodyOk(s, 0.9)));
+    // 숫자 없는 문제: 글자가 거의 같고(0.95↑) 충분히 길며(3글자 묶음 12개↑) 후보 발문에도 숫자가 없고 수식 문자가 같으면(0.8↑) 원본
+    const lv = letters(verbatim);
+    const noNumOrig = (s: { id: string; textScore: number }) => size(nv) === 0 && size(gv) >= 12 && s.textScore >= 0.95
+        && size(nums(byId.get(s.id) || '')) === 0 && (size(lv) === 0 ? size(letters(byId.get(s.id) || '')) === 0 : dice(lv, letters(byId.get(s.id) || '')) >= 0.8);
+    const orig = scored.find((s) => shortText ? s.numScore >= 0.95 && bodyOk(s, 0.95) : (s.numScore >= 0.9 && s.textScore >= 0.85 && (size(nb) === 0 || bodyOk(s, 0.9))) || noNumOrig(s));
     if (orig) out.push({ ...orig, kind: 'original' });
     if (shortText) return out;   // 숫자만 다른 짧은 계산 문제는 '같은 틀'을 가릴 근거가 없다
     for (const s of scored) {
