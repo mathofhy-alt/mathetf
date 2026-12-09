@@ -96,8 +96,10 @@ export async function passStatus(user: { id: string; email?: string | null }): P
     const capFrom = Date.parse(QB_PASS.capFrom);
     const legacyUntil = passUntilFrom((buys || []).filter(b => Date.parse(b.created_at) < capFrom));
     if (active && user.email !== ADMIN_EMAIL && Date.now() >= capFrom && !(legacyUntil && legacyUntil.getTime() > Date.now())) {
-        const since = Date.now() - 30 * DAY;
-        const times = (uses || []).filter(u => u.feature === 'plan_teacher_exam').map(u => Date.parse(u.created_at)).filter(t => t > since).sort((a, b) => a - b);
+        // [12/9 대표] 「무제한」으로 판 이용권 기간(legacyUntil 까지)에 만든 시험지는 세지 않는다 —
+        //   그 기간에 1,047장을 만든 회원이 새 이용권을 사면 사자마자 한도를 넘겨 3주 넘게 못 쓰게 되던 것(개념의힘).
+        const since = Math.max(Date.now() - 30 * DAY, legacyUntil ? legacyUntil.getTime() : 0);
+        const times =(uses || []).filter(u => u.feature === 'plan_teacher_exam').map(u => Date.parse(u.created_at)).filter(t => t > since).sort((a, b) => a - b);
         const limit = QB_PASS.examsPer30Days;
         // 다 쓰면, 가장 오래된 기록이 30일 창에서 빠지는 시각부터 다시 저장 가능
         const nextAt = times.length >= limit ? new Date(times[times.length - limit] + 30 * DAY).toISOString() : null;
