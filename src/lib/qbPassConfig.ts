@@ -16,6 +16,9 @@ export const QB_PASS = {
 
 /** 시험지는 주 2회, 프린트는 평생 체험, 예상문제는 한국 시간 일/주 한도. */
 export const FREE_TRIAL = { exam: QB_PASS.freePerWeek, bundle: 2, predictDaily: 1, predictWeekly: 3, questions: 30 } as const;
+/** [12/9] 프린트 변형·예상문제 한 번에 받는 문항 한도를 넘겼을 때 — 화면과 서버가 같은 말을 쓴다. 이 한도는 강사 이용권만 푼다. */
+export const overLimitMessage = (n: number) =>
+    `한 번에 ${FREE_TRIAL.questions}문항까지 받을 수 있어요. 지금 ${n}문항을 고르셨으니 ${FREE_TRIAL.questions}문항 이하로 나눠서 받아 주세요.\n(한 번에 ${FREE_TRIAL.questions}문항 넘게 받기는 강사 이용권에서만 됩니다. 1회권·시험대비권으로는 풀리지 않아요.)`;
 export const BUNDLE_KEEP_DAYS = 30;
 export const PASS_SHEET = { itemId: '7b0c6f2e-30da-4a5e-9c11-000000000050', itemType: 'QB_SHEET', title: '시험지 1장권', price: 2_900, days: 30 } as const;
 export const PASS_ONCE = { itemId: '7b0c6f2e-30da-4a5e-9c11-000000000001', itemType: 'QB_ONCE', title: '1회권', price: 2_900 } as const;

@@ -1,5 +1,5 @@
 "use client";
-import { BUNDLE_KEEP_DAYS, FREE_TRIAL } from '@/lib/qbPassConfig';
+import { BUNDLE_KEEP_DAYS, FREE_TRIAL, overLimitMessage } from '@/lib/qbPassConfig';
 import BundlePassGate from '@/components/BundlePassGate';
 import { usePassInfo } from '@/lib/usePassInfo';
 import { passLine } from '@/components/question-bank/PassModal';
@@ -190,10 +190,18 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
 
     const totalSelected = crops.reduce((n, c) => n + c.selected.length, 0);
 
+    // [12/9 대표] 한 번에 30문항 한도 — 서버에 묻기 전에 바로 알려 준다(이용 현황을 아직 못 읽었으면 서버가 같은 말로 막는다).
+    //   결제 창은 띄우지 않는다: 1회권·시험대비권으로는 이 한도가 풀리지 않는다.
+    const overLimit = (n: number) => {
+        if (!passInfo || passInfo.unlimited || n <= FREE_TRIAL.questions) return false;
+        alert(overLimitMessage(n)); return true;
+    };
+
     // 채택한 변형문제 전체 → 한글파일
     const makeHwp = async () => {
         const ids = crops.flatMap((c) => c.selected);
         if (ids.length === 0) { alert('채택한 변형문제가 없어요.'); return; }
+        if (overLimit(ids.length)) return;
         setMaking(true);
         try {
             const r = await fetch('/api/predict/hwp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, title: '학교프린트 변형문제', receiptId: receiptRef.current }) });
@@ -212,6 +220,7 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
     const makePdf = async () => {
         const ids = crops.flatMap((c) => c.selected);
         if (ids.length === 0 || pdfStatus) return;
+        if (overLimit(ids.length)) return;
         setPdfStatus('PDF 만드는 중…');
         try { await downloadPdf(ids, '학교프린트 변형문제', 'print', setPdfStatus, receiptRef.current); if (!isExamPromoHidden()) setShowPromo(true); }
         catch (e: any) { alert(e?.message || 'PDF를 만들지 못했습니다.'); }

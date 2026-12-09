@@ -5,7 +5,7 @@ import { buildPredictHml } from '@/lib/predict-hml';
 import { stampMemberId } from '@/lib/hml-v2/member-stamp';
 import { passStatus } from '@/lib/qbPass';
 import { chooseCharge, planFeature } from '@/lib/planAccess';
-import { PLAN_COPY, FREE_TRIAL } from '@/lib/qbPassConfig';
+import { PLAN_COPY, FREE_TRIAL, overLimitMessage } from '@/lib/qbPassConfig';
 import { hwpPassOnly } from '@/lib/hwpPolicy';
 import { bundleExpired, bundleHash } from '@/lib/bundlePolicy';
 
@@ -132,7 +132,7 @@ export async function prepareBundle(user: Member, body: any, format: 'pdf' | 'hw
         // 만료 작업의 재수령 권한은 끝났지만, 새 영수증과 현재 이용권으로 새 묶음을 만들 수 있다.
         job = (paid || (format === 'pdf' && !ps.unlimited ? live.find(j => j.plan_charge === 'free') : null) || null) as BundleJob | null;
         if (!job) {
-            if (!ps.unlimited && ids.length > FREE_TRIAL.questions) throw new BundleError(`한 번에 ${FREE_TRIAL.questions}문항까지 받을 수 있어요.`, 429, true);
+            if (!ps.unlimited && ids.length > FREE_TRIAL.questions) throw new BundleError(overLimitMessage(ids.length), 429);   // [12/9 대표] 결제 창을 띄우지 않는다 — 1회권·시험대비권을 사도 이 한도는 안 풀리는데 살 수 있게 열려 있었다(가입 16분 된 학생이 1회권을 두 번 결제)
             const kind = source === 'print' ? 'bundle' : 'predict';
             const charge = ps.unlimited ? null : chooseCharge(ps, kind, format === 'hwp');
             if (!ps.unlimited && !charge) throw new BundleError(format === 'hwp' && source === 'print'
