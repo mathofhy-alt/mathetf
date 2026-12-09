@@ -5,7 +5,7 @@ import { buildPredictHml } from '@/lib/predict-hml';
 import { stampMemberId } from '@/lib/hml-v2/member-stamp';
 import { passStatus } from '@/lib/qbPass';
 import { chooseCharge, planFeature } from '@/lib/planAccess';
-import { PLAN_COPY, FREE_TRIAL, overLimitMessage } from '@/lib/qbPassConfig';
+import { PLAN_COPY, FREE_TRIAL, overLimitMessage, freeBundleOverMessage } from '@/lib/qbPassConfig';
 import { hwpPassOnly } from '@/lib/hwpPolicy';
 import { bundleExpired, bundleHash } from '@/lib/bundlePolicy';
 
@@ -134,7 +134,10 @@ export async function prepareBundle(user: Member, body: any, format: 'pdf' | 'hw
         if (!job) {
             if (!ps.unlimited && ids.length > FREE_TRIAL.questions) throw new BundleError(overLimitMessage(ids.length), 429);   // [12/9 대표] 결제 창을 띄우지 않는다 — 1회권·시험대비권을 사도 이 한도는 안 풀리는데 살 수 있게 열려 있었다(가입 16분 된 학생이 1회권을 두 번 결제)
             const kind = source === 'print' ? 'bundle' : 'predict';
-            const charge = ps.unlimited ? null : chooseCharge(ps, kind, format === 'hwp');
+            // [12/9 대표] 프린트 무료 체험은 건당 20문항 — 21~30문항은 유료 건수(시험대비권·1회권)로만 받는다. 무료가 남아 있어도 유료에서 차감한다.
+            const overFree = source === 'print' && ids.length > FREE_TRIAL.bundleQuestions;
+            const charge = ps.unlimited ? null : chooseCharge(ps, kind, format === 'hwp' || overFree);
+            if (!ps.unlimited && !charge && overFree && format === 'pdf' && ps.freeBundleLeft > 0) throw new BundleError(freeBundleOverMessage(ids.length), 402, true);
             if (!ps.unlimited && !charge) throw new BundleError(format === 'hwp' && source === 'print'
                 ? '무료 체험은 로고가 있는 PDF만 제공해요. 프린트 한글은 1회권·시험대비권·강사 이용권으로 받을 수 있어요.' : bundleLimitMessage(source), 402, true);
             const { data: busy, error: busyError } = await admin.from('pdf_jobs').select('id').eq('user_id', user.id)
@@ -151,7 +154,8 @@ export async function prepareBundle(user: Member, body: any, format: 'pdf' | 'hw
             const limit = charge === 'free' ? (kind === 'bundle' ? FREE_TRIAL.bundle : FREE_TRIAL.predictDaily) : charge === 'exam' ? ps.examGranted : ps.onceTotal;
             const { data, error } = await admin.rpc('create_plan_bundle', {
                 p_id: id, p_user: user.id, p_email: user.email ?? null, p_kind: source, p_title: title, p_ids: ids, p_hash: hash,
-                p_charge: charge ?? 'teacher', p_hwp: format === 'hwp', p_features: features, p_limit: limit,
+                p_charge: charge ?? 'teacher', p_hwp: format === 'hwp' || overFree,   // DB 함수는 잠금 안에서 차감을 다시 고르는데 p_hwp 가 「무료 건너뛰기」 신호다 — 21문항 이상도 같은 신호로 유료에서 차감시킨다(작업의 hwp_ready 와는 무관)
+                p_features: features, p_limit: limit,
                 p_since: charge === 'exam' ? ps.examStart : null,
                 p_receipt: body.receiptId,
             });

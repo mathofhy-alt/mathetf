@@ -250,7 +250,7 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
                 <h2 className="rd-tl-h1">한 장의 프린트에서,<br/>새로운 연습으로.</h2>
                 <p className="rd-lead rd-tl-lead">PDF를 올리고 연습할 문제를 잘라내세요. 비슷한 유형의 기존 기출문항을 찾아 시험지로 이어갑니다.</p>
                 <div className="rd-tl-actions">
-                    <span className="rd-pill is-accent">무료 체험 평생 {FREE_TRIAL.bundle}건 · PDF</span>
+                    <span className="rd-pill is-accent">무료 체험 평생 {FREE_TRIAL.bundle}건 · 건당 {FREE_TRIAL.bundleQuestions}문항 · PDF</span>
                     <button className="rd-btn rd-btn-tint" disabled={!totalSelected} onClick={()=>sendToExamCart(crops.flatMap(c=>c.selected),'프린트 유사 기출','print')}>선택 문항으로 시험지 만들기</button>
                 </div>
                 <div className="rd-tl-explain"><FeatureExplanation/></div>
