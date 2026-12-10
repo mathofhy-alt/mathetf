@@ -4,6 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Loader2, Send, X } from 'lucide-react';
 import { questionBankLoginUrl } from '@/lib/auth-return';
 import { BuddyAvatar, type BuddyMood } from './QbBuddy';
+import { SUBJECTS_2015, SUBJECTS_2022, SUBJECT_UNITS } from '@/lib/curriculum';
+
+// [12/10] 범위 먼저 고르기 — 과목·단원을 고르면 AI 에 그 단원 목록만 보내 더 빠르고 정확하다(여러 개 선택 가능, 안 골라도 된다)
+const PICK_SUBJECTS: string[] = [...SUBJECTS_2022, ...SUBJECTS_2015.filter(s => !(SUBJECTS_2022 as readonly string[]).includes(s))];
 
 /**
  * 시험지출제 'AI로 만들기' (2026-10-11) — 말로 요청하면 문항을 골라 시험지에 담는다.
@@ -42,6 +46,22 @@ export default function ChatGenModal({ open = true, onMood, onClose, onApply, se
         setMoodState(m); onMood?.(m);
         if (m === 'done') moodTimer.current = window.setTimeout(() => { setMoodState('idle'); onMood?.('idle'); }, 3000);
     };
+    const [pickSubjects, setPickSubjects] = useState<string[]>([]);
+    const [pickUnits, setPickUnits] = useState<string[]>([]);   // '과목|단원' — 한 과목에서 하나도 안 고르면 그 과목 전체
+    const [pickOpen, setPickOpen] = useState(true);
+    const toggleSubject = (s: string) => {
+        setPickSubjects(v => v.includes(s) ? v.filter(x => x !== s) : [...v, s]);
+        setPickUnits(v => v.filter(t => !t.startsWith(s + '|')));
+    };
+    const toggleUnit = (t: string) => setPickUnits(v => v.includes(t) ? v.filter(x => x !== t) : [...v, t]);
+    const scopeTargets = pickSubjects.flatMap(s => {
+        const mine = pickUnits.filter(t => t.startsWith(s + '|'));
+        return mine.length ? mine : (SUBJECT_UNITS[s] || []).map(u => `${s}|${u}`);
+    });
+    const scopeSummary = pickSubjects.map(s => {
+        const mine = pickUnits.filter(t => t.startsWith(s + '|')).map(t => t.split('|')[1]);
+        return mine.length ? `${s} ${mine.length <= 2 ? mine.join('·') : `${mine[0]} 외 ${mine.length - 1}`}` : `${s} 전체`;
+    }).join(', ');
     const lastPlan = useRef<any>(null);
     const placed = useRef<string[]>([]);       // 이 창이 담은 문항 — 다음 요청 때 바꿔 끼운다
     const reqRef = useRef<AbortController | null>(null);
@@ -56,7 +76,7 @@ export default function ChatGenModal({ open = true, onMood, onClose, onApply, se
         const t = text.trim();
         if (!t || busy) return;
         const history = [...msgs, { role: 'user' as const, content: t }];
-        setMsgs(history); setInput(''); setBusy(true); setMood('busy');
+        setMsgs(history); setInput(''); setBusy(true); setMood('busy'); setPickOpen(false);
         reqRef.current?.abort();
         const ctrl = new AbortController(); reqRef.current = ctrl;
         try {
@@ -68,7 +88,7 @@ export default function ChatGenModal({ open = true, onMood, onClose, onApply, se
                     excludedQuestionIds: [...excludedQuestionIds, ...keep], includeOffCurriculum,
                     maxCount: Math.max(1, maxCart - keep.length),
                     // [12/10] '6번 빼', '이 상태에 15문제 추가' — 담아 둔 문항을 통째로 갈지 않고 고치려면 서버가 알아야 한다
-                    placedIds: placed.current.filter(id => cartIds.includes(id)), cartIds,
+                    placedIds: placed.current.filter(id => cartIds.includes(id)), cartIds, scopeTargets,
                 }),
             });
             if (res.status === 401) { setAuthNeeded(true); setMood('idle'); setMsgs(m => [...m, { role: 'assistant', content: '로그인하면 바로 만들어 드릴게요.' }]); return; }
@@ -101,6 +121,24 @@ export default function ChatGenModal({ open = true, onMood, onClose, onApply, se
         }
     };
 
+    const picker = pickOpen && (
+        <div className="qbb-pick">
+                        <p className="qbb-pick-label">과목 <span>여러 개 고를 수 있어요 · 안 고르고 바로 말해도 돼요</span></p>
+                        <div className="qbb-pick-chips">
+                            {PICK_SUBJECTS.map(s => <button key={s} type="button" aria-pressed={pickSubjects.includes(s)} className={`rd-chip-opt${pickSubjects.includes(s) ? ' is-on' : ''}`} onClick={() => toggleSubject(s)}>{s}</button>)}
+                        </div>
+                        {pickSubjects.map(s => (
+                            <div key={s}>
+                                <p className="qbb-pick-label">{s} 단원 <span>안 고르면 전체</span></p>
+                                <div className="qbb-pick-chips">
+                                    {(SUBJECT_UNITS[s] || []).map(u => { const t = `${s}|${u}`; return <button key={t} type="button" aria-pressed={pickUnits.includes(t)} className={`rd-chip-opt${pickUnits.includes(t) ? ' is-on' : ''}`} onClick={() => toggleUnit(t)}>{u}</button>; })}
+                                </div>
+                            </div>
+                        ))}
+                        {pickSubjects.length > 0 && <p className="rd-help" style={{ margin: 0 }}>이제 아래에 문항 수·난이도·주제를 적어 주세요. 예: 30문제, 난이도 3~7</p>}
+                    </div>
+    );
+
     // [10/11] 가운데 모달 → 오른쪽 아래 캐릭터(QbBuddy) 위에 붙는 대화창. 뒤 화면을 가리지 않아 담기는 걸 보며 이어서 말할 수 있다
     return (
         <div role="dialog" aria-modal="false" aria-label="AI 시험지 도우미" className={`rd qbb-panel${open ? '' : ' is-hidden'}`} hidden={!open}>
@@ -116,8 +154,9 @@ export default function ChatGenModal({ open = true, onMood, onClose, onApply, se
             <div className="qbb-list" ref={listRef}>
                 <div className="qbb-row">
                     <BuddyAvatar size={32} />
-                    <div className="rd-chatgen-msg is-assistant">안녕하세요! 만들고 싶은 시험지를 말로 알려 주세요. 단원·주제·문항 수·난이도를 적으면 골라서 바로 담아 드려요.</div>
+                    <div className="rd-chatgen-msg is-assistant">안녕하세요! 아래에서 과목·단원을 고르고, 문항 수·난이도·주제를 말로 알려 주세요. 골라서 바로 담아 드려요.</div>
                 </div>
+                {msgs.length === 0 && picker}
                 {msgs.length === 0 && (
                     <div className="rd-chatgen-empty">
                         {EXAMPLES.map(ex => <button key={ex} type="button" className="rd-chip-opt" onClick={() => send(ex)}>{ex}</button>)}
@@ -127,12 +166,18 @@ export default function ChatGenModal({ open = true, onMood, onClose, onApply, se
                 {msgs.map((m, i) => m.role === 'assistant'
                     ? <div key={i} className="qbb-row"><BuddyAvatar size={32} /><div className="rd-chatgen-msg is-assistant">{m.content}</div></div>
                     : <div key={i} className="rd-chatgen-msg is-user">{m.content}</div>)}
+                {msgs.length > 0 && picker}
                 {busy && <div className="qbb-row" role="status"><BuddyAvatar size={32} mood="busy" /><div className="rd-chatgen-msg is-assistant"><Loader2 size={16} className="animate-spin" /> 문항을 고르고 있어요…</div></div>}
                 {authNeeded && <a className="rd-chatgen-login" href={questionBankLoginUrl()}>로그인하고 계속하기</a>}
             </div>
 
             {placed.current.length > 0 && !busy && (
                 <button type="button" className="qbb-done" onClick={onClose}>담은 문항 {placed.current.length}개 보기</button>
+            )}
+            {!pickOpen && (
+                <button type="button" className="qbb-scope" onClick={() => { setPickOpen(true); listRef.current?.scrollTo({ top: listRef.current.scrollHeight }); }}>
+                    범위: {scopeSummary || '전체(말로 정하기)'} <b>바꾸기</b>
+                </button>
             )}
             <form className="rd-chatgen-form" onSubmit={(e) => { e.preventDefault(); send(input); }}>
                 <textarea ref={inputRef} className="rd-input" rows={2} value={input} maxLength={500}

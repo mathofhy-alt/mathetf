@@ -101,14 +101,23 @@ function wholeExamAsk(plan: ChatPlan, said: string, unitHits: string[]): boolean
     return !/난이도|쉬운|어려운|킬러|준킬러|레벨|lv|단원|유형|비슷|변형|서술|서답|객관식|주관식|\d+\s*점/i.test(said);
 }
 
-export async function buildFromChat(rawMessages: ChatTurn[], concepts: ConceptCatalog, maxCount: number, lastPlanRaw: ChatPlan | null, callTopicRaw: CallTopic, conceptsOf?: ConceptsOf, numbersOf?: NumbersOf, typeSupport?: { catalog: TypeCatalog; typesOf: TypesOf }, edit?: EditContext): Promise<BuildResult> {
+export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: ConceptCatalog, maxCount: number, lastPlanRaw: ChatPlan | null, callTopicRaw: CallTopic, conceptsOf?: ConceptsOf, numbersOf?: NumbersOf, typeSupport?: { catalog: TypeCatalog; typesOf: TypesOf }, edit?: EditContext, scopeRaw?: string[]): Promise<BuildResult> {
     const messages = rawMessages.map(m => m.role === 'user' ? { ...m, content: normalizeAsk(m.content) } : m);
     const users = messages.filter(m => m.role === 'user').map(m => m.content);
     const said = users.join(' '), latest = users[users.length - 1] || '';
+    // [12/10] 화면에서 과목·단원을 먼저 골랐으면 그 범위 안에서만 찾는다 — AI 에 보내는 목록이 10만 토큰에서 수천 토큰으로 줄어 싸고 빠르다.
+    // 말로 범위 밖 과목·단원을 꺼내면 고른 범위를 풀고 전체에서 찾는다
+    const scopeKeys = [...new Set((scopeRaw || []).filter(t => conceptsAll[t]))];
+    const scopeSubjects = [...new Set(scopeKeys.map(t => t.split('|')[0]))];
+    const outside = scopeKeys.length > 0 && (namedSubjects(said, subjectsOf(conceptsAll)).some(s => !scopeSubjects.includes(s))
+        || findMentions(said, conceptsAll).some(m => m.strong && !scopeKeys.some(t => t.split('|')[1] === m.unit)));
+    const scoped = scopeKeys.length > 0 && !outside;
+    const concepts: ConceptCatalog = scoped ? Object.fromEntries(scopeKeys.map(t => [t, conceptsAll[t]])) : conceptsAll;
     const allUnits = unitNamesOf(concepts);
     // 직전 조건은 브라우저가 돌려보낸 것이다 — 목록 밖 값은 걸러서 쓴다
     const lastPlan = lastPlanRaw && typeof lastPlanRaw === 'object' ? sanitizePlan(lastPlanRaw, concepts, 50, typeSupport?.catalog) : null;
-    const named = namedSubjects(said, subjectsOf(concepts));
+    const namedSaid = namedSubjects(said, subjectsOf(concepts));
+    const named = namedSaid.length ? namedSaid : scoped ? scopeSubjects : [];
     // [12/10] 이어 말할 때 과목을 다시 말하지 않으면 직전 조건의 과목 안에서 — 대화가 길어져 '공통수학2'가 밀려나자 수학(하)가 섞였다
     const lock = !named.length && lastPlan ? [...new Set(lastPlan.targets.map(t => t.split('|')[0]))] : [];
     const subjPref = named.length ? named : lock;
@@ -178,6 +187,23 @@ export async function buildFromChat(rawMessages: ChatTurn[], concepts: ConceptCa
     const keptIds = keep ? placed.filter(id => !rm.has(id)) : [];
     if (keep) skip = [...placed];   // 뺀 문항을 다시 넣지 않는다
     const asked = keep ? want : positive;
+
+    // AI 에 보내는 목록: 과목을 알면 그 과목(과 2015·2022 짝 과목)만 — 못 고르면 전체 목록으로 한 번 더 묻는다
+    const narrowTo = scoped ? [] : [...new Set((named.length ? named : lock).flatMap(s => [s, CURRICULUM_PAIR[s]]))];
+    const narrowed: ConceptCatalog = Object.fromEntries(Object.entries(concepts).filter(([t]) => narrowTo.includes(subjOf(t))));
+    const modelCat = Object.keys(narrowed).length ? narrowed : concepts;
+    const typesFor = (cat: ConceptCatalog) => {
+        if (!typeSupport) return undefined;
+        const us = new Set(Object.keys(cat).map(unitOf));
+        return Object.fromEntries(Object.entries(typeSupport.catalog).filter(([u]) => us.has(u)));
+    };
+    const askModel = async (sheetText: string) => {
+        const lp = lastPlan ? { ...lastPlan, excludedUnits: excluded } : null;
+        let p = await planFromChat(messages, modelCat, maxCount, lp, typesFor(modelCat), sheetText);
+        if (modelCat !== concepts && (p.action === 'ask' || (!p.targets.length && !p.keywords.length && !p.concepts.length && !p.types.length)))
+            p = await planFromChat(messages, concepts, maxCount, lp, typesFor(concepts), sheetText);
+        return p;
+    };
 
     const sheet = () => {
         const n = new Map<string, number>();
@@ -279,7 +305,8 @@ export async function buildFromChat(rawMessages: ChatTurn[], concepts: ConceptCa
                 matches.push(...withTypes(fresh, assignments).filter(c => plan.types.some(t => t.unit === c.type?.unit && t.code === c.type.code)));
                 if (matches.length >= strict.count || batch.length < 600) break;
             }
-            if (!failed) {
+            // [12/10] 그 유형 문항이 하나도 없으면('0개를 담았어요') 유형을 풀고 아래 주제 찾기로 넘어간다
+            if (!failed && matches.length) {
                 const chosen = pickSpread(matches, strict.count, strict.order);
                 const label = strict.types.map(t => typeSupport.catalog[t.unit]?.find(d => d.code === t.code)?.name || `${t.unit} ${t.code}`).join('·');
                 const missing = strict.count - chosen.length;
@@ -373,6 +400,8 @@ export async function buildFromChat(rawMessages: ChatTurn[], concepts: ConceptCa
         // 단원 이름 수준의 키워드는 범위를 좁히기만 한다('기하 벡터' → '벡터' 키워드 1문항, 10/11 3차) — 단원 이름에 들어 있는 말은 뺀다
         plan.keywords = plan.keywords.filter(k => { const kk = k.replace(/\s+/g, ''); return !plan.targets.some(t => { const u = unitOf(t); return u.includes(kk) || kk.includes(u); }); });
 
+        // 화면에서 고른 범위가 있으면 단원을 못 정해도 그 범위 안에서(전체 단원에서 아무거나 고르지 않는다)
+        if (scoped && !plan.targets.length && !plan.keywords.length) plan.targets = Object.keys(concepts).filter(t => !excluded.includes(unitOf(t)));
         // 주제 이름은 있는데 AI 가 발문 예시를 안 쓴 경우(10/11 '정적분으로 정의된 함수') — 강사가 쓴 문장 그대로라도 찾는다
         const query = plan.targets.length && (plan.topic || plan.topicLabel)
             ? await embedText((plan.topic || `${plan.topicLabel} ${said}`).slice(0, 1000)) : null;
@@ -486,7 +515,7 @@ export async function buildFromChat(rawMessages: ChatTurn[], concepts: ConceptCa
     let out: BuildResult | null = null;
     if (!keep || addCount > 0) {
         let plan = exOnly ? fromLast() : null;
-        if (!plan) plan = await planFromChat(messages, concepts, maxCount, lastPlan ? { ...lastPlan, excludedUnits: excluded } : null, typeSupport?.catalog, keep ? sheet() : '');
+        if (!plan) plan = await askModel(keep ? sheet() : '');
         if (keep) {
             plan.count = addCount;
             if (wantUnits.length) {

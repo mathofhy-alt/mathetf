@@ -2312,6 +2312,15 @@ a.rd-rg-name:hover { color: var(--rd-ink); }
 .rd .qbb-row .rd-chatgen-msg { max-width: none; }
 .rd .qbb-done { margin-top: 8px; border: 0; border-radius: 12px; padding: 10px; background: #EAF2FB; color: #2F5E96; font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; }
 .rd .qbb-done:hover { background: #DCE9F8; }
+/* [12/10] AI 로 만들기 — 과목·단원 먼저 고르기 */
+.rd .qbb-pick { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 16px; background: #F7F9FB; box-shadow: inset 0 0 0 1px var(--rd-line); }
+.rd .qbb-pick-label { margin: 0 0 6px; font-size: 13px; font-weight: 800; color: var(--rd-text); }
+.rd .qbb-pick-label span { margin-left: 6px; font-size: 12px; font-weight: 500; color: #6B7684; }
+.rd .qbb-pick-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rd .qbb-pick .rd-chip-opt { min-height: 32px; padding: 0 12px; font-size: 13px; background: #fff; box-shadow: inset 0 0 0 1px var(--rd-line); }
+.rd .qbb-pick .rd-chip-opt.is-on { background: #497AB7; color: #fff; box-shadow: none; }
+.rd .qbb-scope { margin-top: 8px; border: 0; background: none; padding: 2px 4px; text-align: left; font: inherit; font-size: 12.5px; color: #6B7684; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rd .qbb-scope b { margin-left: 6px; color: #497AB7; font-weight: 700; }
 .rd .rd-chatgen-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-left: 36px; }
 .rd .rd-chatgen-empty .rd-chip-opt { height: auto; min-height: 36px; padding: 8px 14px; text-align: left; line-height: 1.4; }
 .rd .rd-chatgen-msg { max-width: 88%; padding: 10px 14px; border-radius: 16px; font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
