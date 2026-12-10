@@ -777,7 +777,7 @@ export default function HomeClient({ initialExamData, initialExamCount, thisWeek
                             <span>{targetMaterialId ? '선택한 회차' : freePdfOnly ? '무료 PDF 자료' : '기출 자료'} <strong>{activeSearch.length>=2&&!searchComplete&&catalogState!=='ready' ? '검색 중' : targetMaterialId&&catalogState==='loading' ? '확인 중' : `${filteredFiles.length.toLocaleString()}건`}</strong></span>
                             {targetMaterialId
                                 ? <button type="button" onClick={() => { setTargetMaterialId(null); history.replaceState(null, '', `${location.pathname}${location.search}`); }} className="rd-text-btn">전체 자료 보기</button>
-                                : <span className="rd-results-hint">{catalogState==='loading'&&!searchComplete ? '먼저 표시한 자료입니다. 전체 목록을 확인하고 있어요.' : catalogState==='error'&&!searchComplete ? '전체 목록을 불러오지 못했습니다. 학교명 검색을 이용해 주세요.' : '학교, 학년, 회차별로 살펴보세요.'}</span>}
+                                : <span className="rd-results-hint">{catalogState==='loading'&&!searchComplete ? '먼저 표시한 자료입니다. 전체 목록을 확인하고 있어요.' : catalogState==='error'&&!searchComplete ? '학교명을 검색하면 전체 자료에서 찾아 드립니다.' : '학교, 학년, 회차별로 살펴보세요.'}</span>}
                         </div>
                         <div id="main-list" className="rd-exam-list">
                             {activeSearch.length>=2&&!searchComplete&&catalogState!=='ready'&&searchedCatalog?.status!=='error' ? <p role="status" className="rd-empty">전체 자료에서 학교명을 검색하고 있습니다.</p> : currentItems.length > 0 ? currentItems.map((group, idx) => {
