@@ -166,7 +166,19 @@ export async function POST(req: NextRequest) {
                 for (const r of data || []) m.set(r.id, { unit: r.unit || '', subject: r.subject || '', difficulty: r.difficulty ?? '' });
                 return m;
             },
-        } : undefined, scopeTargets);
+        } : undefined, scopeTargets,
+        // [12/10] 후보를 AI 가 읽고 거를 때 쓰는 문항 글(수식 든 발문·해설). QB_CHAT_READ=0 이면 읽지 않고 예전 방식으로 고른다
+        process.env.QB_CHAT_READ === '0' ? undefined : async (ids, withSol) => {
+            const m = new Map<string, { stem: string; sol: string }>();
+            const parts: string[][] = [];
+            for (let i = 0; i < ids.length; i += 150) parts.push(ids.slice(i, i + 150));
+            await Promise.all(parts.map(async part => {
+                const { data, error } = await createAdminClient().from('question_statement').select(withSol ? 'question_id,stem_eq,sol_eq' : 'question_id,stem_eq').in('question_id', part);
+                if (error) throw new Error(error.message);
+                for (const r of (data || []) as any[]) m.set(r.question_id, { stem: r.stem_eq || '', sol: r.sol_eq || '' });
+            }));
+            return m;
+        });
         // 단계별 시간(ms) — 느린 곳을 숫자로 찾으려고. ai = AI 조건 해석 + 임베딩(나머지)
         const total = Date.now() - t0;
         await log({ plan: { ...out.plan, _ms: { prep: tPrep, db: dbMs, ai: total - tPrep - dbMs, total } }, reply: out.reply, by: out.by, question_ids: out.chosen.map(c => c.id) });

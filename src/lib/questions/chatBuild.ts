@@ -3,6 +3,7 @@
  * 라우트(api/pro/chat-generate)와 대량 시험 스크립트(scratch/chat_eval.ts)가 같은 코드를 쓰려고 떼어 냈다.
  * DB 호출은 callTopic 으로 받는다(라우트 = 사용자 범위·제외 목록, 시험 = 전체).
  */
+import { refineByReading, refinedNote, type TextsOf } from './chatJudge';
 import { pickSpread, planFromChat, relevant, sanitizePlan, usageTotals, type Candidate, type ChatPlan, type ChatTurn, type ConceptCatalog, type TypeCatalog } from './chatPlan';
 import { withTypes, type TypesOf } from './chatTypes';
 import { FUNC_GROUP, PUBLISHER, difficultyIn, editAsk, excludedIn, findMentions, protectedIn, rangeIn, subjectsOf, targetsFor, unitNamesOf, type Mention } from './chatGuards';
@@ -42,7 +43,11 @@ export function normalizeAsk(t: string): string {
 /** 강사가 콕 집은 과목(정규화한 말 기준) — 있으면 짝 과목을 붙이지 않는다. 긴 이름부터(미적분II 가 미적분으로 읽히지 않게) */
 function namedSubjects(said: string, subjects: string[]): string[] {
     let rest = said; const found: string[] = [];
-    for (const n of [...subjects].sort((a, b) => b.length - a.length)) if (rest.includes(n)) { found.push(n); rest = rest.split(n).join(' '); }
+    for (const n of [...subjects].sort((a, b) => b.length - a.length)) {
+        // [12/10] 두 글자 과목(기하·대수)은 다른 낱말 속이면 과목이 아니다 — 「산술기하평균」을 기하 과목으로 알아들어 이차곡선을 냈다
+        const hit = n.length <= 2 ? new RegExp(`(?<![가-힣])${n}`).test(rest) : rest.includes(n);
+        if (hit) { found.push(n); rest = rest.split(n).join(' '); }
+    }
     return found;
 }
 
@@ -104,17 +109,25 @@ function wholeExamAsk(plan: ChatPlan, said: string, unitHits: string[]): boolean
     return !/난이도|쉬운|어려운|킬러|준킬러|레벨|lv|단원|유형|비슷|변형|서술|서답|객관식|주관식|\d+\s*점/i.test(said);
 }
 
-export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: ConceptCatalog, maxCount: number, lastPlanRaw: ChatPlan | null, callTopicRaw: CallTopic, conceptsOf?: ConceptsOf, numbersOf?: NumbersOf, typeSupport?: { catalog: TypeCatalog; typesOf: TypesOf }, edit?: EditContext, scopeRaw?: string[]): Promise<BuildResult> {
+export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: ConceptCatalog, maxCount: number, lastPlanRaw: ChatPlan | null, callTopicRaw: CallTopic, conceptsOf?: ConceptsOf, numbersOf?: NumbersOf, typeSupport?: { catalog: TypeCatalog; typesOf: TypesOf }, edit?: EditContext, scopeRaw?: string[], textsOf?: TextsOf): Promise<BuildResult> {
     const messages = rawMessages.map(m => m.role === 'user' ? { ...m, content: normalizeAsk(m.content) } : m);
     const users = messages.filter(m => m.role === 'user').map(m => m.content);
     const said = users.join(' '), latest = users[users.length - 1] || '';
+    /** 읽고 거를 때 AI 에게 보여 줄 요청 글 — 이번 말 + AI 가 정리한 주제 이름 */
+    const askText = (plan: ChatPlan) => `${latest}${plan.topicLabel ? ` (주제: ${plan.topicLabel})` : ''}`;
     // [12/10] 화면에서 과목·단원을 먼저 골랐으면 그 범위 안에서만 찾는다 — AI 에 보내는 목록이 10만 토큰에서 수천 토큰으로 줄어 싸고 빠르다.
     // 말로 범위 밖 과목·단원을 꺼내면 고른 범위를 풀고 전체에서 찾는다
     // 화면은 2022 과정 과목만 보여 준다 — 같은 단원의 2015 과정 문항(미적분I ↔ 수학II, 공통수학1·2 ↔ 수학(상)·(하))도 함께 찾는다
-    const scopeKeys = [...new Set((scopeRaw || []).flatMap(t => { const [s, u] = t.split('|'); return [t, ...(OLD_SUBJECTS[s] || []).map(o => `${o}|${u}`)]; }).filter(t => conceptsAll[t]))];
-    const scopeSubjects = [...new Set(scopeKeys.map(t => t.split('|')[0]))];
+    const pickedKeys = [...new Set((scopeRaw || []).flatMap(t => { const [s, u] = t.split('|'); return [t, ...(OLD_SUBJECTS[s] || []).map(o => `${o}|${u}`)]; }).filter(t => conceptsAll[t]))];
+    const scopeSubjects = [...new Set(pickedKeys.map(t => t.split('|')[0]))];
+    // [12/10] 단원을 골라 놓고 같은 과목 다른 단원의 주제를 말하면(명제만 고르고 「산술기하평균 5개 추가」) 그 과목 전체에서 찾는다 — 고른 단원에서 아무거나 담았다
+    const subjKeys = Object.keys(conceptsAll).filter(t => scopeSubjects.includes(t.split('|')[0]));
+    const lexSubj = pickedKeys.length && pickedKeys.length < subjKeys.length ? lexicalTags(latest, Object.fromEntries(subjKeys.map(t => [t, conceptsAll[t]]))) : [];
+    const scopeKeys = lexSubj.length && !lexSubj.some(c => pickedKeys.some(t => conceptsAll[t]?.[c])) ? subjKeys : pickedKeys;
     const outside = scopeKeys.length > 0 && (namedSubjects(said, subjectsOf(conceptsAll)).some(s => !scopeSubjects.includes(s))
-        || findMentions(said, conceptsAll).some(m => m.strong && !scopeKeys.some(t => t.split('|')[1] === m.unit)));
+        // [12/10] 고른 과목에 없는 단원 이름(미적분I 를 고르고 「이차함수와 직선 사이 넓이」)은 주제 말이다 — 범위를 풀지 않는다
+        || findMentions(said, conceptsAll).some(m => m.strong && !scopeKeys.some(t => t.split('|')[1] === m.unit)
+            && scopeSubjects.some(sub => conceptsAll[`${sub}|${m.unit}`])));
     const scoped = scopeKeys.length > 0 && !outside;
     const concepts: ConceptCatalog = scoped ? Object.fromEntries(scopeKeys.map(t => [t, conceptsAll[t]])) : conceptsAll;
     const allUnits = unitNamesOf(concepts);
@@ -311,13 +324,16 @@ export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: Concep
             }
             // [12/10] 그 유형 문항이 하나도 없으면('0개를 담았어요') 유형을 풀고 아래 주제 찾기로 넘어간다
             if (!failed && matches.length) {
-                const chosen = pickSpread(matches, strict.count, strict.order);
+                // [12/10] 유형 하나를 통째로 내면 세부 조건이 빠진다(「귀류법 빈칸」에 서술형 증명) — 후보를 읽고 맞는 것부터 담는다
+                const rf = textsOf ? await refineByReading(askText(plan), tokensOf(clean), matches, strict.count, strict.order, textsOf) : null;
+                const chosen = rf ? rf.chosen : pickSpread(matches, strict.count, strict.order);
                 const label = strict.types.map(t => typeSupport.catalog[t.unit]?.find(d => d.code === t.code)?.name || `${t.unit} ${t.code}`).join('·');
                 const missing = strict.count - chosen.length;
                 const reply = `'${label}' 유형 문항 ${chosen.length}개를 단원·유형·난이도 순으로 담았어요.` +
+                    (rf ? refinedNote(rf) : '') +
                     (missing > 0 ? ` 선택 자료와 조건 안에서 요청보다 ${missing}개 부족해요. 다른 유형은 보태지 않았어요.` : '') +
                     (strict.unsupported ? ` ('${strict.unsupported}' 조건은 아직 걸 수 없어 빼고 골랐어요.)` : '');
-                return { reply, plan: strict, by: 'type', chosen, widened: false };
+                return { reply, plan: strict, by: rf ? 'type+read' : 'type', chosen, widened: false };
             }
             // 유형 읽기가 실패하면 기존 주제 선택 흐름으로 돌아간다.
             plan.types = [];
@@ -411,7 +427,12 @@ export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: Concep
             ? await embedText((plan.topic || `${plan.topicLabel} ${said}`).slice(0, 1000)) : null;
 
         // 단원도 키워드도 없으면(킬러 5개 아무 단원이나·조건만 있는 요청) 전체에서 조건(난이도·출처)으로 무작위
-        const fetchCands = () => plan.targets.length ? callTopic(plan, plan.targets, query) : plan.keywords.length ? Promise.resolve([] as Candidate[]) : callTopic(plan, [], null);
+        const fetchCands = async () => {
+            if (!plan.targets.length) return plan.keywords.length ? [] as Candidate[] : callTopic(plan, [], null);
+            // [12/10] 범위가 넓으면 발문 유사 거리 계산이 DB 시간 초과가 났다(「정적분으로 정의된 함수」, 단원 14개) — 거리 없이 다시 받는다
+            try { return await callTopic(plan, plan.targets, query); }
+            catch (e) { if (!query || !/timeout/i.test(String(e))) throw e; return callTopic(plan, plan.targets, null); }
+        };
         let cands = await fetchCands();
         // [12/10] 자료에 없는 학교를 조건으로 걸면 0문항만 되풀이했다('이의고 예상문제') — 학교 조건을 풀고 고른 뒤 그렇게 말한다
         let schoolNote = '';
@@ -474,6 +495,12 @@ export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: Concep
                 chosen = pickSpread(even, even.length, plan.order);
             }
         }
+        // [12/10] 세부 주제 요청(태그·키워드·발문 유사)은 후보를 읽고 맞는 것부터 담는다 — 키워드가 [별해]에만 나오는 문항이 섞였다(비율관계)
+        let readNote = '';
+        if (textsOf && !multi && !rg && by !== 'unit' && list.length > 1) {
+            const rf = await refineByReading(askText(plan), tokensOf(clean), list, plan.count, plan.order, textsOf);
+            if (rf && rf.chosen.length) { chosen = rf.chosen; readNote = refinedNote(rf); by += '+read'; }
+        }
         let filled = 0;
         if (chosen.length < plan.count && plan.fillRest) {
             const have = new Set(chosen.map(c => c.id));
@@ -503,7 +530,7 @@ export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: Concep
         let reply = chosen.length
             ? `${tags.length ? `[${tags.join(' · ')}] ` : ''}${where || '전체 단원'}에서 ${why.trim()} ${chosen.length}개를 ${range ? range + ro(Number(range.match(/\d+$/)![0])) + ' 고르게, ' : ''}${orderText} 담았어요.`
             : `${tags.length ? `[${tags.join(' · ')}] ` : ''}${plan.targets.length ? scopeText(plan) : '전체 단원'}에서 조건(난이도 ${plan.minDifficulty}~${plan.maxDifficulty})에 맞는 문항을 찾지 못했어요. 난이도나 범위를 넓혀 볼까요?`;
-        if (chosen.length) reply += schoolNote;
+        if (chosen.length) reply += schoolNote + readNote;
         if (filled) reply += ` 주제에 딱 맞는 문항이 모자라 ${filled}개는 같은 단원의 다른 문항으로 채웠어요.`;
         if (plan.unsupported) reply += ` ('${plan.unsupported}' 조건은 아직 걸 수 없어 빼고 골랐어요.)`;
         const missing = plan.count - chosen.length;
