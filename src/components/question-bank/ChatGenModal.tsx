@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Loader2, Send, X } from 'lucide-react';
 import { questionBankLoginUrl } from '@/lib/auth-return';
 import { BuddyAvatar, type BuddyMood } from './QbBuddy';
-import { SUBJECTS_2015, SUBJECTS_2022, SUBJECT_UNITS } from '@/lib/curriculum';
+import { SUBJECTS_2022, SUBJECT_UNITS } from '@/lib/curriculum';
 
 // [12/10] 범위 먼저 고르기 — 과목·단원을 고르면 AI 에 그 단원 목록만 보내 더 빠르고 정확하다(여러 개 선택 가능, 안 골라도 된다)
-const PICK_SUBJECTS: string[] = [...SUBJECTS_2022, ...SUBJECTS_2015.filter(s => !(SUBJECTS_2022 as readonly string[]).includes(s))];
+// 과목은 2022 개정 이름으로만 — 고르면 같은 단원의 2015 개정 문항(미적분I → 수학II)도 서버가 함께 찾는다
+const PICK_SUBJECTS: string[] = [...SUBJECTS_2022];
 
 /**
  * 시험지출제 'AI로 만들기' (2026-10-11) — 말로 요청하면 문항을 골라 시험지에 담는다.

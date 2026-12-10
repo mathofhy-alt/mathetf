@@ -12,6 +12,9 @@ export const CURRICULUM_PAIR: Record<string, string> = {
     '수학(상)': '공통수학1', '공통수학1': '수학(상)', '수학(하)': '공통수학2', '공통수학2': '수학(하)', '기하와벡터': '기하', '기하': '기하와벡터',
 };
 
+/** 2022 과정 과목 → 같은 단원이 들어 있는 2015 과정 과목 */
+const OLD_SUBJECTS: Record<string, string[]> = { '공통수학1': ['수학(상)', '수학(하)'], '공통수학2': ['수학(상)', '수학(하)'], '대수': ['수학I'], '미적분I': ['수학II'], '미적분II': ['미적분'] };
+
 export async function embedText(text: string): Promise<number[]> {
     const res = await fetch('https://api.openai.com/v1/embeddings', {
         method: 'POST', signal: AbortSignal.timeout(20_000),
@@ -107,7 +110,8 @@ export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: Concep
     const said = users.join(' '), latest = users[users.length - 1] || '';
     // [12/10] 화면에서 과목·단원을 먼저 골랐으면 그 범위 안에서만 찾는다 — AI 에 보내는 목록이 10만 토큰에서 수천 토큰으로 줄어 싸고 빠르다.
     // 말로 범위 밖 과목·단원을 꺼내면 고른 범위를 풀고 전체에서 찾는다
-    const scopeKeys = [...new Set((scopeRaw || []).filter(t => conceptsAll[t]))];
+    // 화면은 2022 과정 과목만 보여 준다 — 같은 단원의 2015 과정 문항(미적분I ↔ 수학II, 공통수학1·2 ↔ 수학(상)·(하))도 함께 찾는다
+    const scopeKeys = [...new Set((scopeRaw || []).flatMap(t => { const [s, u] = t.split('|'); return [t, ...(OLD_SUBJECTS[s] || []).map(o => `${o}|${u}`)]; }).filter(t => conceptsAll[t]))];
     const scopeSubjects = [...new Set(scopeKeys.map(t => t.split('|')[0]))];
     const outside = scopeKeys.length > 0 && (namedSubjects(said, subjectsOf(conceptsAll)).some(s => !scopeSubjects.includes(s))
         || findMentions(said, conceptsAll).some(m => m.strong && !scopeKeys.some(t => t.split('|')[1] === m.unit)));
