@@ -59,7 +59,7 @@ async function callJudge(user: string): Promise<{ text: string; inTok: number; c
 export async function judgeFit(ask: string, items: { id: string; stem: string; sol: string }[]): Promise<Map<string, number>> {
     const out = new Map<string, number>();
     const chunks: typeof items[] = [];
-    for (let i = 0; i < items.length; i += 40) chunks.push(items.slice(i, i + 40));
+    for (let i = 0; i < items.length; i += 20) chunks.push(items.slice(i, i + 20));   // 40개씩 주면 번호를 덜 적었다(홀짝 점화식 10개 요청에 3개만)
     await Promise.all(chunks.map(async chunk => {
         const body = chunk.map((x, i) => `[${i + 1}] ${x.stem.slice(0, 400)}\n  해설: ${x.sol.slice(0, 450)}`).join('\n');
         const { text, inTok, cached, outTok } = await callJudge(`강사의 요청: ${ask}\n\n문항 목록:\n${body}`);
@@ -77,7 +77,7 @@ export async function judgeFit(ask: string, items: { id: string; stem: string; s
 export type Refined = { chosen: Candidate[]; exact: number; near: number; rest: number; read: number };
 
 /**
- * 후보를 읽고 골라 담는다. 맞는 것(2) → 가까운 것(1) → 아직 안 읽은 후보 순으로 채운다(0 으로 판정된 것은 넣지 않는다).
+ * 후보를 읽고 골라 담는다. 맞는 것(2) → 가까운 것(1) → 아직 안 읽은 후보 → 아님(0) 순으로 채운다.
  * 읽을 후보는 요청 낱말이 발문에 많이 들어 있는 순으로 앞세운다(같으면 기존 순서). 실패하면 null — 부르는 쪽이 기존 방식으로 고른다.
  */
 export async function refineByReading(ask: string, tokens: string[], cands: Candidate[], count: number, order: ChatPlan['order'], textsOf: TextsOf): Promise<Refined | null> {
@@ -94,12 +94,14 @@ export async function refineByReading(ask: string, tokens: string[], cands: Cand
         const fit = await judgeFit(ask.slice(0, 500), top.filter(c => texts.get(c.id)?.stem).map(c => ({ id: c.id, ...texts.get(c.id)! })));
         if (!fit.size) return null;
         const exact = top.filter(c => fit.get(c.id) === 2), near = top.filter(c => fit.get(c.id) === 1);
-        const unread = ranked.filter(c => !fit.has(c.id));
+        // 아님(0)으로 본 문항도 맨 뒤에 남겨 둔다 — 판정이 인색하면 요청 개수를 못 채웠다(10개 요청에 3개). 예전 방식보다 적게 담지는 않는다
+        const unread = ranked.filter(c => !fit.has(c.id)), zero = top.filter(c => fit.get(c.id) === 0);
         const a = pickSpread(exact, count, order);
         const b = a.length < count ? pickSpread(near, count - a.length, order) : [];
         const c = a.length + b.length < count ? pickSpread(unread, count - a.length - b.length, order) : [];
-        const all = [...a, ...b, ...c];
-        return { chosen: pickSpread(all, all.length, order), exact: a.length, near: b.length, rest: c.length, read: fit.size };
+        const d = a.length + b.length + c.length < count ? pickSpread(zero, count - a.length - b.length - c.length, order) : [];
+        const all = [...a, ...b, ...c, ...d];
+        return { chosen: pickSpread(all, all.length, order), exact: a.length, near: b.length, rest: c.length + d.length, read: fit.size };
     } catch {
         return null;
     }

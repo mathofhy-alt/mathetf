@@ -320,7 +320,8 @@ export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: Concep
                 catch { failed = true; break; }
                 for (const c of fresh) seen.add(c.id);
                 matches.push(...withTypes(fresh, assignments).filter(c => plan.types.some(t => t.unit === c.type?.unit && t.code === c.type.code)));
-                if (matches.length >= strict.count || batch.length < 600) break;
+                // [12/10] 읽고 거를 땐 후보를 넉넉히(요청의 4배, 60~120개) 모은다 — 요청 개수만 차면 멈춰서 읽을 후보가 그때그때 달랐다(꼭 맞는 것 3·6·7개). 묶음은 4번까지
+                if (matches.length >= (textsOf ? Math.max(60, Math.min(120, strict.count * 4)) : strict.count) || batch.length < 600 || seen.size >= 2400) break;
             }
             // [12/10] 그 유형 문항이 하나도 없으면('0개를 담았어요') 유형을 풀고 아래 주제 찾기로 넘어간다
             if (!failed && matches.length) {
