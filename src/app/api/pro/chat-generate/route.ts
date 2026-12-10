@@ -95,6 +95,9 @@ export async function POST(req: NextRequest) {
     const maxCount = Math.min(50, Math.max(1, Number(body?.maxCount) || 50));
     const excluded: string[] = Array.isArray(body?.excludedQuestionIds) ? body.excludedQuestionIds : [];
     if (excluded.length > 5000 || excluded.some(id => typeof id !== 'string' || !uuidPattern.test(id))) return NextResponse.json({ error: '제외할 문항 정보를 확인해주세요.' }, { status: 400 });
+    // [12/10] 담아 둔 시험지를 고치는 말('6번 빼', '이 상태에 15문제 추가')을 위해 — 이 창이 담은 문항과 시험지 순서. 없으면(열려 있던 옛 화면) 예전처럼 새로 만든다
+    const idList = (v: unknown) => Array.isArray(v) && v.length <= 200 && v.every(id => typeof id === 'string' && uuidPattern.test(id)) ? v as string[] : [];
+    const placedIds = idList(body?.placedIds), cartIds = idList(body?.cartIds);
     const includeOff = body?.includeOffCurriculum === true;
     const lastPlan: ChatPlan | null = body?.lastPlan && typeof body.lastPlan === 'object' ? body.lastPlan : null;
     // [10/11 사용자 요청] 사람들이 챗봇에 쓴 말과 챗봇 반응을 다 남긴다 — 그래야 고친다(qb_chat_logs, 서버만 읽고 쓴다)
@@ -152,11 +155,20 @@ export async function POST(req: NextRequest) {
                 });
             }
             return m;
-        } } : undefined);
+        } } : undefined, placedIds.length ? {
+            placed: placedIds, cart: cartIds,
+            infoOf: async (ids) => {
+                const m = new Map<string, { unit: string; subject: string; difficulty: string | number }>();
+                const { data, error } = await createAdminClient().from('questions').select('id,unit,subject,difficulty').in('id', ids);
+                if (error) throw new Error(error.message);
+                for (const r of data || []) m.set(r.id, { unit: r.unit || '', subject: r.subject || '', difficulty: r.difficulty ?? '' });
+                return m;
+            },
+        } : undefined);
         // 단계별 시간(ms) — 느린 곳을 숫자로 찾으려고. ai = AI 조건 해석 + 임베딩(나머지)
         const total = Date.now() - t0;
         await log({ plan: { ...out.plan, _ms: { prep: tPrep, db: dbMs, ai: total - tPrep - dbMs, total } }, reply: out.reply, by: out.by, question_ids: out.chosen.map(c => c.id) });
-        return NextResponse.json({ reply: out.reply, plan: out.plan, by: out.by, questions: out.chosen.map(c => ({ id: c.id, difficulty: c.difficulty })) });
+        return NextResponse.json({ reply: out.reply, plan: out.plan, by: out.by, edited: out.edited === true, questions: out.chosen.map(c => ({ id: c.id, difficulty: c.difficulty })) });
     } catch (e) {
         console.error('[chat-generate]', (e as Error).message);
         await log({ error: (e as Error).message.slice(0, 500) });

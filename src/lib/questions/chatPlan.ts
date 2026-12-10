@@ -11,6 +11,8 @@
  * 과목|단원·태그는 실제 목록에 있는 것만 남긴다(sanitizePlan) — 모델 말을 그대로 DB 조건에 넣지 않는다.
  */
 
+import { SUBJECT_UNITS } from '../curriculum';
+
 export type ChatTurn = { role: 'user' | 'assistant'; content: string };
 
 /** '과목|단원' → { 태그: 문항 수 } */
@@ -34,6 +36,7 @@ export type ChatPlan = {
     fillRest: boolean;          // 주제에 맞는 문항이 모자랄 때 같은 단원 다른 문항으로 채워도 되나
     filters: PlanFilters;       // 출처·연도·문항유형 등 (SQL p_filter)
     unsupported: string;        // 걸 수 없는 조건(예: '우리 학교 스타일') — 안내 문구에 붙인다
+    excludedUnits?: string[];   // [12/10] 강사가 '빼/내지 마'라고 한 단원 — 서버가 글자 규칙으로 읽어 대화 내내 지킨다(AI 가 정하지 않는다)
 };
 
 // 내신 회차 + 모의고사 회차(questions.semester 그대로 — 수능은 school='수능', semester='11월 모의고사', year=시행 연도)
@@ -81,7 +84,13 @@ function catalogText(catalog: ConceptCatalog) {
     }).join('\n');
 }
 
-function systemPrompt(catalog: ConceptCatalog, maxCount: number, lastPlan: ChatPlan | null, types: TypeCatalog) {
+/** 과목별 단원 순서 — 목록이 가나다순이라 AI 가 'A부터 B까지'의 사이 단원을 알 수 없었다(12/9 '이차방정식부터 조합까지' → 두 단원만) */
+function orderText(catalog: ConceptCatalog) {
+    return Object.entries(SUBJECT_UNITS).map(([s, us]) => [s, us.filter(u => catalog[`${s}|${u}`])] as const)
+        .filter(([, us]) => us.length > 1).map(([s, us]) => `${s}: ${us.join(' → ')}`).join('\n');
+}
+
+function systemPrompt(catalog: ConceptCatalog, maxCount: number, lastPlan: ChatPlan | null, types: TypeCatalog, sheet = '') {
     return `너는 고등학교 수학 시험지 출제 도우미다. 강사가 말로 요청하면 문제은행에서 문항을 고를 '조건'을 JSON 으로 만든다.
 
 [문제은행 목록 — 한 줄에 '과목|단원: 그 단원 문항에 붙은 개념 태그들(많은 순)']
@@ -133,7 +142,22 @@ ${Object.entries(types).map(([unit, defs]) => defs.map(d => `${unit} / ${d.code}
 - unsupported: 위 조건으로 못 거는 요청 조건을 강사가 쓴 말 그대로 짧게(예: '우리 학교 기출 스타일'). 문장으로 설명하지 않는다. 없으면 ''.
 - 과목·단원을 전혀 알 수 없을 때만 action='ask' 로 reply 에 짧게 되묻는다(존댓말). 그 밖에는 action='build', reply 는 ''.
 - 앞 대화가 있으면 이어서 고친다. "더 어렵게"면 난이도만 올리고 나머지는 그대로, "10개만"이면 수만 바꾼다.
-${lastPlan ? `\n[직전에 쓴 조건]\n${JSON.stringify({ ...lastPlan, topic: undefined })}` : ''}`;
+- '빼/제외/내지 마/말고'라고 한 단원·주제는 targets·concepts·types 어디에도 넣지 않는다. 대화에 그 이름이 나왔다는 이유로 넣지 않는다.
+  뺄 것만 말했으면 직전 조건에서 그것만 빼고 나머지는 그대로 둔다. 직전 조건의 excludedUnits 에 있는 단원은 강사가 다시 넣으라고 하기 전까지 넣지 않는다.
+- 'A 단원에서 B만'(예: 집합과 명제 단원에서 명제만)은 B 단원만 고른다.
+- 'A부터 B까지', 'A~B'는 아래 [과목별 단원 순서]에서 A 와 B 사이 단원을 모두 targets 에 넣고(그 앞뒤 단원은 넣지 않는다) concepts·types·keywords 는 비운다.
+- 단원을 여러 개 늘어놓은 시험 범위 요청은 concepts=[] 로 둔다. 태그는 단원보다 좁은 주제를 콕 집었을 때만 고른다.
+- 공통수학2·수학(하)에서 '함수 단원 전부', '함수 파트'는 함수·합성함수와역함수·유리함수·무리함수 네 단원이다.
+- 교과서·출판사 이름(비상, 미래엔, 천재, 지학사 등)은 학교가 아니다. schools 에 넣지 않고 unsupported 에 적는다. '교과서 수준'은 난이도 2~5.
+- 직전 조건에 없던 단원을 강사가 말하지 않았는데 새로 넣지 않는다.
+
+[과목별 단원 순서]
+${orderText(catalog)}
+${sheet ? `
+[담아 둔 시험지]
+${sheet}
+'이 상태에 추가', 'N번 빼고 다른 문제로', '○○는 그대로 두고'처럼 담아 둔 시험지를 고치는 말이면 targets·types·concepts·난이도는 '새로 넣을 문항'의 조건만 적는다(남길 문항의 단원은 적지 않는다).
+` : ''}${lastPlan ? `\n[직전에 쓴 조건]\n${JSON.stringify({ ...lastPlan, topic: undefined })}` : ''}`;
 }
 
 export type PlanUsage = { model: string; inputTokens: number; cachedTokens: number; outputTokens: number };
@@ -184,8 +208,8 @@ export let lastUsage: PlanUsage | null = null;   // 시험·기록용
 /** 프로세스 안 누적 토큰(대량 시험의 비용 계산용) */
 export const usageTotals = { calls: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, embedTokens: 0 };
 
-export async function planFromChat(history: ChatTurn[], catalog: ConceptCatalog, maxCount: number, lastPlan: ChatPlan | null, types: TypeCatalog = {}): Promise<ChatPlan> {
-    const { text, usage } = await callModel(systemPrompt(catalog, maxCount, lastPlan, types), history.slice(-8));
+export async function planFromChat(history: ChatTurn[], catalog: ConceptCatalog, maxCount: number, lastPlan: ChatPlan | null, types: TypeCatalog = {}, sheet = ''): Promise<ChatPlan> {
+    const { text, usage } = await callModel(systemPrompt(catalog, maxCount, lastPlan, types, sheet), history.slice(-8));
     lastUsage = usage;
     usageTotals.calls++; usageTotals.inputTokens += usage.inputTokens; usageTotals.cachedTokens += usage.cachedTokens; usageTotals.outputTokens += usage.outputTokens;
     return sanitizePlan(JSON.parse(text || '{}') as ChatPlan, catalog, maxCount, types);

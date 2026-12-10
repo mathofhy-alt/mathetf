@@ -67,6 +67,8 @@ export default function ChatGenModal({ open = true, onMood, onClose, onApply, se
                     messages: history, lastPlan: lastPlan.current, selectedDbs: selectedDbIds,
                     excludedQuestionIds: [...excludedQuestionIds, ...keep], includeOffCurriculum,
                     maxCount: Math.max(1, maxCart - keep.length),
+                    // [12/10] '6번 빼', '이 상태에 15문제 추가' — 담아 둔 문항을 통째로 갈지 않고 고치려면 서버가 알아야 한다
+                    placedIds: placed.current.filter(id => cartIds.includes(id)), cartIds,
                 }),
             });
             if (res.status === 401) { setAuthNeeded(true); setMood('idle'); setMsgs(m => [...m, { role: 'assistant', content: '로그인하면 바로 만들어 드릴게요.' }]); return; }
@@ -74,12 +76,15 @@ export default function ChatGenModal({ open = true, onMood, onClose, onApply, se
             if (!res.ok) throw new Error(data.error || '시험지를 만들지 못했어요.');
             if (data.plan) lastPlan.current = data.plan;
             const ids: string[] = (data.questions || []).map((q: any) => q.id);
-            if (ids.length) {
-                const detail = await fetch('/api/questions/by-ids', { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
-                const loaded = await detail.json().catch(() => ({}));
-                if (!detail.ok || !Array.isArray(loaded.data)) throw new Error('문항을 불러오지 못했어요. 다시 해 주세요.');
-                const byId = new Map(loaded.data.map((q: any) => [q.id, q]));
-                const ordered = ids.map(id => byId.get(id)).filter(Boolean);
+            if (ids.length || data.edited) {
+                let ordered: any[] = [];
+                if (ids.length) {
+                    const detail = await fetch('/api/questions/by-ids', { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+                    const loaded = await detail.json().catch(() => ({}));
+                    if (!detail.ok || !Array.isArray(loaded.data)) throw new Error('문항을 불러오지 못했어요. 다시 해 주세요.');
+                    const byId = new Map(loaded.data.map((q: any) => [q.id, q]));
+                    ordered = ids.map(id => byId.get(id)).filter(Boolean);
+                }
                 const added = onApply(ordered, placed.current);
                 placed.current = ordered.slice(0, added).map((q: any) => q.id);
             }
