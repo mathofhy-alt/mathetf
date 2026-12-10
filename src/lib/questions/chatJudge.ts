@@ -22,11 +22,11 @@ const SYS = `너는 한국 고등학교 수학 교사다. 강사의 요청과 �
 - 요청이 「A에서 B 구하는 문제」꼴이면 B(묻는 것)가 맞으면 2 다. A 는 단원·배경이다.
 - 개수·난이도·학년·출처 조건은 무시한다(다른 단계가 맞춘다).
 - 그림을 못 보니, 글로 알 수 있는 만큼만 판단한다.
-모든 번호에 대해 답한다.`;
+답은 번호 목록 두 개다. exact 에는 2 인 문항 번호를, near 에는 1 인 문항 번호를 모두 적는다. 0 인 문항은 적지 않는다.`;
 
 const SCHEMA = {
-    type: 'object', additionalProperties: false, required: ['r'],
-    properties: { r: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['i', 's'], properties: { i: { type: 'integer' }, s: { type: 'integer' } } } } },
+    type: 'object', additionalProperties: false, required: ['exact', 'near'],
+    properties: { exact: { type: 'array', items: { type: 'integer' } }, near: { type: 'array', items: { type: 'integer' } } },
 };
 
 async function callJudge(user: string): Promise<{ text: string; inTok: number; cached: number; outTok: number }> {
@@ -55,7 +55,7 @@ async function callJudge(user: string): Promise<{ text: string; inTok: number; c
     return { text: j.choices?.[0]?.message?.content || '{}', inTok: j.usage?.prompt_tokens || 0, cached: j.usage?.prompt_tokens_details?.cached_tokens || 0, outTok: j.usage?.completion_tokens || 0 };
 }
 
-/** 문항들이 요청에 맞는 정도(0·1·2). 답이 빠진 문항은 결과에 없다 */
+/** 문항들이 요청에 맞는 정도(0·1·2). 판정에 실패한 묶음의 문항은 결과에 없다 */
 export async function judgeFit(ask: string, items: { id: string; stem: string; sol: string }[]): Promise<Map<string, number>> {
     const out = new Map<string, number>();
     const chunks: typeof items[] = [];
@@ -64,9 +64,12 @@ export async function judgeFit(ask: string, items: { id: string; stem: string; s
         const body = chunk.map((x, i) => `[${i + 1}] ${x.stem.slice(0, 400)}\n  해설: ${x.sol.slice(0, 450)}`).join('\n');
         const { text, inTok, cached, outTok } = await callJudge(`강사의 요청: ${ask}\n\n문항 목록:\n${body}`);
         judgeUsage.calls++; judgeUsage.inputTokens += inTok; judgeUsage.cachedTokens += cached; judgeUsage.outputTokens += outTok; judgeUsage.read += chunk.length;
-        let r: any[] = [];
-        try { r = JSON.parse(text).r || []; } catch { /* 이 묶음은 판정 없음 */ }
-        for (const x of r) { const it = chunk[Number(x.i) - 1]; if (it) out.set(it.id, Math.max(0, Math.min(2, Number(x.s) || 0))); }
+        // [12/10] 문항마다 점수를 받으니 AI 가 일부 번호를 빼먹어 같은 요청의 결과가 흔들렸다(꼭 맞는 것 3·6·10개) — 맞는 번호·가까운 번호 목록으로 받고, 안 적힌 것은 0
+        let j: any;
+        try { j = JSON.parse(text); } catch { return; /* 이 묶음은 판정 없음(안 읽은 것으로 남는다) */ }
+        chunk.forEach(x => out.set(x.id, 0));
+        for (const n of j.near || []) { const it = chunk[Number(n) - 1]; if (it) out.set(it.id, 1); }
+        for (const n of j.exact || []) { const it = chunk[Number(n) - 1]; if (it) out.set(it.id, 2); }
     }));
     return out;
 }
