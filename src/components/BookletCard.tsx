@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BookOpen } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
-import { BOOKLET_MIN_QUESTIONS, BOOKLET_PRICE_PER_QUESTION, bookletShort, bookletUnitLabel } from '@/lib/booklet/config';
+import { BOOKLET_LIST_PRICE_PER_QUESTION, BOOKLET_MIN_QUESTIONS, BOOKLET_PRICE_PER_QUESTION, bookletShort, bookletUnitLabel } from '@/lib/booklet/config';
 
 type Unit = { unit: string; n: number; low: number; high: number };
 
@@ -77,7 +77,7 @@ export default function BookletCard({ examId, school, grade, examUnits }: { exam
         <b>{u.n}문항</b>
       </label>)}
     </fieldset>
-    <p className="rd-bk-sum"><span>{total}문항 × {BOOKLET_PRICE_PER_QUESTION}원</span><b>{(total * BOOKLET_PRICE_PER_QUESTION).toLocaleString()}원</b></p>
+    <p className="rd-bk-sum"><span>{total}문항 × {BOOKLET_PRICE_PER_QUESTION}원 <em className="rd-bk-launch">출시 기념 · 정가 <s>{BOOKLET_LIST_PRICE_PER_QUESTION}원</s></em></span><b>{(total * BOOKLET_PRICE_PER_QUESTION).toLocaleString()}원</b></p>
     {notice && <p role="alert" className="rd-op-error">{notice}</p>}
     <button type="button" onClick={make} disabled={!!busy || total < BOOKLET_MIN_QUESTIONS} className="rd-cart-btn"><BookOpen size={18} aria-hidden="true" />{busy || (total < BOOKLET_MIN_QUESTIONS ? `${BOOKLET_MIN_QUESTIONS}문항 이상 골라 주세요` : '문제집 보러 가기')}</button>
     <p className="rd-get-foot">다음 화면에서 미리보기를 확인하고 결제합니다.</p>

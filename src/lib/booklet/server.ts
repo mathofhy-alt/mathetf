@@ -44,6 +44,9 @@ async function stateOf(job: any): Promise<BookletState> {
     const sb = createAdminClient();
     if (job.status === 'ready' && job.book_id) {
         const { data: book } = await sb.from('store_books').select('slug,price,published').eq('id', job.book_id).maybeSingle();
+        // 값은 사이트가 정한다 — 일꾼이 옛 단가로 등록했으면 지금 단가로 맞춘다.
+        const want = job.kind === 'booklet' && job.n_questions ? job.n_questions * BOOKLET_PRICE_PER_QUESTION : null;
+        if (book && want !== null && book.price !== want) { await sb.from('store_books').update({ price: want }).eq('id', job.book_id); book.price = want; }
         if (book?.published && book.price !== null) return { id: job.id, status: 'ready', slug: book.slug, price: book.price, questions: job.n_questions ?? undefined };
         return { id: job.id, status: 'error' };
     }

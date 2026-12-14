@@ -76,7 +76,10 @@ export default function NoticeDetailPage() {
                 </p>
 
                 <div className="rd-bd-body">
-                    {notice.content}
+                    {/* 한 줄이 우리 저장소 그림 주소뿐이면 그림으로 보여 준다(공지에 화면 캡처 넣기). */}
+                    {notice.content.split('\n').map((line, i) => /^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/public\/\S+\.(png|jpg|webp)$/.test(line.trim())
+                        ? <img key={i} src={line.trim()} alt="" loading="lazy" style={{ display: 'block', maxWidth: 'min(100%, 560px)', height: 'auto', margin: '8px 0', border: '1px solid #e5e7eb', borderRadius: 12 }} />
+                        : <span key={i}>{line}{'\n'}</span>)}
                 </div>
 
                 <div className="rd-bd-foot">

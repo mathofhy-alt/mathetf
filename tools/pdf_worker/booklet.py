@@ -9,12 +9,12 @@
 → 서점 책(store_books) 한 권으로 등록하고 ready. 결제·받기는 서점 책과 같은 길을 쓴다.
 - 책 구성: 책 표지 + 차례 + 단원마다(단원 표지·유형 익히기(난이도 5 이하)·연습문제(6 이상)), 책 맨 뒤에 빠른 정답(전 단원)·정답과 해설.
 - 유형 = question_types 의 코드(이름·순서는 question_type_defs). 정답 = 해설(미주) 첫 문단. 정답이 안 뽑히는 문항은 싣지 않는다.
-- 값은 문항당 100원. 열쇠는 config.json(서버) 또는 저장소의 .env.local(내 PC 시험).
+- 값은 문항당 20원(출시 기념, 정가 30원). 열쇠는 config.json(서버) 또는 저장소의 .env.local(내 PC 시험).
 """
 import collections, datetime, html as H, io, json, os, re, sys, time, traceback, urllib.parse, urllib.request, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PRICE_PER_QUESTION = 100
+PRICE_PER_QUESTION = 20   # 출시 기념가(정가 30). 실제 값은 사이트(src/lib/booklet/config.ts)가 맞춘다
 SERIES = '학교별 유형 문제집'
 SIM_SERIES = '비슷한 기출문제'; SIM_PRICE = 1000; SIM = '비슷한 기출문제'
 PUBLISH = os.environ.get('BOOKLET_PUBLISH') != '0'   # 살 수 있게 공개(서점 목록·사이트맵에는 안 뜬다). 시험으로 구울 때만 BOOKLET_PUBLISH=0
