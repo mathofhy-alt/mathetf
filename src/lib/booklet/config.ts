@@ -1,9 +1,8 @@
 // [12/14 대표] 학교별 유형 문제집 — 그 학교의 최근 4개년 기출을 단원·유형별로 다시 묶어 PDF 한 권으로 판다(학생용).
 // 같은 구성은 한 번만 굽고(booklet_jobs → 아이윈브 일꾼 tools/pdf_worker/booklet.py) 서점 책 한 권으로 등록해 둔다. 결제·받기는 서점 책과 같다.
 export const BOOKLET_SERIES = '학교별 유형 문제집';
-// [12/14 대표] 문항당 정가 30원, 출시 기념 20원. 기념가를 끝낼 때는 아래 값을 30으로 올리고 이미 만든 책 값(store_books.price)도 함께 올린다.
-export const BOOKLET_LIST_PRICE_PER_QUESTION = 30;
-export const BOOKLET_PRICE_PER_QUESTION = 20;
+// [12/15 대표] 문항당 50원(100원에서 내림). 값을 바꿀 때는 이미 만든 책 값(store_books.price)도 함께 바꾼다.
+export const BOOKLET_PRICE_PER_QUESTION = 50;
 export const BOOKLET_MIN_QUESTIONS = 10;
 export const BOOKLET_YEARS = 4;
 export const BOOKLET_ADMIN = 'mathofhy@naver.com';
