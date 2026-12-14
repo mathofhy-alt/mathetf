@@ -250,7 +250,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
         const storePages: MetadataRoute.Sitemap = [];
         if (storeEnabled()) {
-            const books = await fetchAll<{ slug: string; created_at: string }>((from, to) => supabase.from('store_books').select('slug,created_at').eq('published', true).order('id').range(from, to));
+            const books = await fetchAll<{ slug: string; created_at: string }>((from, to) => supabase.from('store_books').select('slug,created_at').eq('published', true).neq('series', '학교별 유형 문제집').order('id').range(from, to));
             if (books.length) storePages.push({ url: `${BASE}/store`, lastModified: new Date('2026-11-10'), changeFrequency: 'weekly', priority: 0.7 });
             for (const book of books) storePages.push({ url: `${BASE}/store/${book.slug}`, lastModified: new Date(book.created_at), changeFrequency: 'monthly', priority: 0.6 });
         }

@@ -119,7 +119,7 @@ export default function MyPage() {
                         // [11/17] 서점 책은 PDF 로 받는 책 — 자료 탭에 두고 기간 없이 받는다(개인DB 책이면 받기 경로가 안내)
                         file_type: p.item_type === 'STORE_BOOK' ? 'PDF' : p.item_type.includes('MOCK_EXAM') ? 'PDF' : p.item_type.includes('HWP') ? 'HWP' : 'DB',
                         content_type: p.item_type === 'STORE_BOOK' ? '책' : p.item_type.includes('MOCK_EXAM') ? '문제' : p.item_type.includes('HWP') ? '자료' : '개인DB',
-                        school: p.item_type === 'STORE_BOOK' ? '서점 · 변형 문제집' : '자료',
+                        school: p.item_type === 'STORE_BOOK' ? (String(p.title || '').includes('유형 문제집') ? '서점 · 학교별 유형 문제집' : '서점 · 변형 문제집') : '자료',
                         exam_year: new Date().getFullYear(),
                         grade: '-',
                         semester: '-',

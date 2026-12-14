@@ -10,6 +10,7 @@ import ExamSide from '@/components/exam/ExamSide';
 import { ExamOpinion } from '@/components/ExamOpinions';
 import FreeProblemCTA from '@/components/FreeProblemCTA';
 import PaidMaterialChoice from '@/components/PaidMaterialChoice';
+import BookletCard from '@/components/BookletCard';
 import { schoolDestination } from '@/lib/discovery';
 import { getSchoolAddress } from '@/lib/school-address';
 import ReportSchoolButton from '@/components/ReportSchoolButton';
@@ -61,6 +62,7 @@ export default function ExamDetailV2({ row, previews, questionCount, sourceKey, 
   const previewLabel = `${title} ${subject}`;
   const schoolAddress = isMock ? null : getSchoolAddress(row.school, row.region, row.district);
   const units = composition ? [...composition.byUnit].sort((a, b) => b.count - a.count) : [];
+  const bookletExamUnits = units.map(u => u.unit);
   const maxUnit = Math.max(1, ...units.map(u => u.count));
   const hasMore = otherYears.length > 0 || relatedExams.length > 0;
   const examName = `${row.grade ? `${row.grade}학년 ` : ''}${period} ${row.exam_type || ''}`.trim();
@@ -129,6 +131,8 @@ export default function ExamDetailV2({ row, previews, questionCount, sourceKey, 
                 <div className="rd-get-stack">
                   {row.free_pdf_url && <FreeProblemCTA compact examId={row.id} filename={`${row.school}_${row.exam_year}_${row.grade}_${row.semester}_${row.exam_type}_문제.pdf`} sourceKey={sourceKey} school={row.school} createHref={createHref} hasSolutionMaterial={hasSolutionMaterial && paidMaterials.length > 0} />}
                   {hasSolutionMaterial && <PaidMaterialChoice examId={row.id} title={previewLabel} materials={paidMaterials} />}
+                  {/* [12/14 대표] 학생용 — 이 학교의 최근 4개년 기출을 유형별로 묶은 문제집. 공개 전에는 대표 계정에만 보인다(BookletCard 가 스스로 숨는다) */}
+                  {hasDb && /고등학교$/.test(row.school) && <BookletCard examId={row.id} school={row.school} grade={row.grade} examUnits={bookletExamUnits} />}
                   {hasDb && <Link href={createHref} className="rd-get-row">
                     <span><b>{canStartWithQuestions ? `${questionCount}문항으로 시험지 만들기` : '문항 출제 자료 확인하기'}</b><small>필요한 문항만 골라 새 시험지로</small></span>
                     <ChevronRight size={22} aria-hidden="true" />

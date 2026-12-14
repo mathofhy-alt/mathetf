@@ -336,6 +336,11 @@ a.rd-exam-school:hover { color: var(--rd-ink); }
 .rd .rd-cart-btn svg { color: var(--rd-ink); }
 .rd .rd-cart-btn:hover { background: var(--rd-tint); box-shadow: inset 0 0 0 1px var(--rd-tint); }
 .rd .rd-cart-btn:disabled { opacity: .5; cursor: not-allowed; }
+.rd .rd-bk-desc { margin: 8px 0 0; font-size: 15px; line-height: 1.6; color: var(--rd-sub); }
+.rd .rd-bk .rd-fmt-opt { padding: 13px 18px; font-size: 16px; }
+.rd .rd-bk .rd-fmt-opt b { font-size: 15px; color: var(--rd-sub); }
+.rd .rd-bk-sum { margin: 16px 2px 0; display: flex; justify-content: space-between; align-items: baseline; font-size: 15px; color: var(--rd-sub); }
+.rd .rd-bk-sum b { font-size: 22px; font-weight: 800; color: var(--rd-text); }
 .rd .rd-get-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-radius: 28px; padding: 24px 28px; background: var(--rd-zone); text-decoration: none; color: var(--rd-text); }
 .rd .rd-get-row:hover { background: var(--rd-panel); }
 .rd .rd-get-row b { display: block; font-size: 19px; font-weight: 800; }
