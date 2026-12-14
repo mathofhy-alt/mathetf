@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
-import { bookletAllowed } from '@/lib/booklet/config';
-import { BookletError, bookletGrade, bookletState, bookletUnits, requestBooklet } from '@/lib/booklet/server';
+import { bookletAllowed, SIMILAR_PRICE } from '@/lib/booklet/config';
+import { BookletError, bookletGrade, bookletState, bookletUnits, requestBooklet, requestSimilar, similarPlan } from '@/lib/booklet/server';
 
 export const dynamic = 'force-dynamic';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -12,6 +12,7 @@ const fail = (e: any) => NextResponse.json({ error: e instanceof BookletError ? 
  * GET  ?school=&grade=   → { units: [{unit,n,low,high}] }   그 학교·학년의 최근 4개년 문항 수(단원별)
  * GET  ?id=<작업>         → { status, slug?, price?, ahead? }  굽기 진행
  * POST { school, grade, units[] } → 같은 응답. 처음 요청이면 굽기를 맡기고, 이미 구운 구성이면 바로 ready.
+ * GET  ?exam=<시험지>     → { n, total, price }  비슷한 기출문제 한 회분(n=0 이면 못 만듦) / POST { kind:'similar', examId }
  * 결제는 ready 가 된 뒤 서점 책(/store/<slug>)에서 한다 — 파일이 확인된 뒤에만 돈을 받는다.
  */
 export async function GET(req: NextRequest) {
@@ -25,6 +26,12 @@ export async function GET(req: NextRequest) {
             const state = UUID_RE.test(id) ? await bookletState(id) : null;
             return state ? NextResponse.json(state) : NextResponse.json({ error: '찾을 수 없습니다.' }, { status: 404 });
         }
+        // 비슷한 기출문제 한 회분: 이 시험지로 만들 수 있는지와 문항 수
+        const exam = q.get('exam');
+        if (exam) {
+            const plan = UUID_RE.test(exam) ? await similarPlan(exam) : null;
+            return NextResponse.json({ n: plan?.picks.length || 0, total: plan?.total || 0, price: SIMILAR_PRICE }, { headers: { 'Cache-Control': 'private, max-age=300' } });
+        }
         const school = (q.get('school') || '').trim(); const grade = bookletGrade(q.get('grade'));
         if (!school || school.length > 40 || !grade) return NextResponse.json({ error: '잘못된 요청' }, { status: 400 });
         return NextResponse.json({ units: await bookletUnits(school, grade) }, { headers: { 'Cache-Control': 'private, max-age=300' } });
@@ -37,6 +44,10 @@ export async function POST(req: NextRequest) {
     if (!user) return NextResponse.json({ error: '로그인이 필요합니다.' }, { status: 401 });
     try {
         const body = await req.json().catch(() => ({}));
+        if (body?.kind === 'similar') {
+            if (typeof body?.examId !== 'string' || !UUID_RE.test(body.examId)) return NextResponse.json({ error: '잘못된 요청' }, { status: 400 });
+            return NextResponse.json(await requestSimilar(user.id, body.examId));
+        }
         const school = typeof body?.school === 'string' ? body.school.trim() : ''; const grade = bookletGrade(body?.grade);
         const units = Array.isArray(body?.units) ? body.units.filter((u: unknown): u is string => typeof u === 'string' && u.length <= 30).slice(0, 30) : [];
         if (!school || school.length > 40 || !grade || !units.length) return NextResponse.json({ error: '단원을 골라 주세요.' }, { status: 400 });

@@ -25,3 +25,12 @@ export const bookletShort = (school: string) => {
     const m = school.match(/^(\S)\S*?대학교사범대학부속(.*)고등학교$/);
     return m ? `${m[1]}대부${m[2]}고` : school.replace('등학교', '');
 };
+
+// [12/14 대표] 비슷한 기출문제 한 회분 — 그 시험의 문항마다 가장 비슷한 다른 학교 기출을 한 문제씩 골라 같은 순서로 묶은 PDF. 한 권 1,000원.
+// 처음 사는 사람이 누를 때 굽고, 그 뒤로는 저장된 책으로 보낸다(유형 문제집과 같은 길).
+export const BOOKLET_SIMILAR_SERIES = '비슷한 기출문제';
+export const SIMILAR_PRICE = 1000;
+export const SIMILAR_MIN_QUESTIONS = 10;
+export const SIMILAR_MIN_SCORE = 70;   // 재정렬 점수: 90↑ 숫자만 다른 문제, 70~89 설정이 바뀐 문제. 그 아래는 싣지 않는다
+// 서점 목록·사이트맵·검색에 싣지 않는, 시험지 상세에서 만들어 사는 책들.
+export const isBookletSeries = (series?: string | null) => series === BOOKLET_SERIES || series === BOOKLET_SIMILAR_SERIES;

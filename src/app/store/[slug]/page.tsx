@@ -12,7 +12,7 @@ const CHIP_ORDER = ['원본', '변형', '구성', '분량'];
 const chipRank = (k: string) => { const i = CHIP_ORDER.indexOf(k); return i < 0 ? 99 : i; };
 import { storeBookBySlug, storeViewer, purchasedBookIds, withStoreImages } from '@/lib/store/server';
 import { createClient } from '@/utils/supabase/server';
-import { BOOKLET_SERIES } from '@/lib/booklet/config';
+import { isBookletSeries } from '@/lib/booklet/config';
 
 // [11/25] 책마다 제목·설명·canonical — 예전엔 7쪽(/store + 책 6권)이 모두 「서점 | 수학ETF」 한 제목에 canonical 이 없어
 //   구글봇에 열면 같은 제목 문서 7개가 되고, ?ref= 같은 쿼리 주소가 하나로 합쳐지지 않았다. robots 는 레이아웃 값을 따른다.
@@ -26,7 +26,7 @@ export async function generateMetadata({ params }: { params: { slug: string } })
         description: summary || '수학ETF가 직접 만든 변형 문제집.',
         alternates: { canonical: `/store/${encodeURIComponent(params.slug)}` },
         // [12/14] 학교별 유형 문제집은 학교·단원 조합마다 생기는 책이라 검색에 싣지 않는다.
-        ...(book.series === BOOKLET_SERIES ? { robots: { index: false, follow: false } } : {}),
+        ...(isBookletSeries(book.series) ? { robots: { index: false, follow: false } } : {}),
     };
 }
 
@@ -38,7 +38,7 @@ export default async function BookPage({ params }: { params: { slug: string } })
     if (!raw) notFound();
     // No automatic question previews; even uploaded samples are omitted for guests.
     const book = withStoreImages({ ...raw, sample_paths: viewer.user ? raw.sample_paths : [] });
-    const booklet = book.series === BOOKLET_SERIES;
+    const booklet = isBookletSeries(book.series);
     const { data: profile } = viewer.user ? await createClient().from('profiles').select('earned_points').eq('id', viewer.user.id).maybeSingle() : { data: null };
     return <>
         <div className="store-wrap store-breadcrumb"><Link href="/store">서점</Link><span>/</span><span>{book.title}</span></div>

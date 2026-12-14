@@ -16,6 +16,7 @@ import collections, datetime, html as H, io, json, os, re, sys, time, traceback,
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRICE_PER_QUESTION = 100
 SERIES = '학교별 유형 문제집'
+SIM_SERIES = '비슷한 기출문제'; SIM_PRICE = 1000; SIM = '비슷한 기출문제'
 PUBLISH = os.environ.get('BOOKLET_PUBLISH') != '0'   # 살 수 있게 공개(서점 목록·사이트맵에는 안 뜬다). 시험으로 구울 때만 BOOKLET_PUBLISH=0
 
 
@@ -186,6 +187,43 @@ def load(job, imgdir):
 # ───────── 판짜기 ─────────
 PW, PH, ML, MT, MB, GAP = 210, 297, 19, 27, 22, 11
 CW = (PW - 2 * ML - GAP) / 2; CH = PH - MT - MB; BAND = 34
+def sem_label(sem):
+    sem = sem or ''
+    return f'{sem[:3]} {sem[3:]}' if re.match(r'^\d학기(중간|기말)$', sem) else sem
+
+def load_similar(job, imgdir):
+    """kind=similar: question_ids = 원래 시험 문항 순서대로 고른 다른 학교 기출, units = 원래 시험의 문항 번호(글자). 번호를 그대로 쓴다."""
+    from concurrent.futures import ThreadPoolExecutor
+    ids = job['question_ids']; nos = job.get('units') or []
+    qs = {r['id']: r for r in rows('questions', 'id,school,year,semester,question_number,difficulty,unit', ids)}
+    url = {}
+    for r in rows('question_images', 'question_id,original_bin_id,data', ids, col='question_id', extra='&original_bin_id=like.AUTO_*'):
+        url[(r['question_id'], 'Q' if r['original_bin_id'].startswith('AUTO_Q') else 'S')] = r['data']
+    ans = {}
+    with ThreadPoolExecutor(4) as ex:
+        for part in ex.map(lambda c: rows('questions', 'id,content_xml', c, size=6), [ids[i:i + 6] for i in range(0, len(ids), 6)]):
+            for r in part: ans[r['id']] = answer_of(r['content_xml'])
+    todo = []; dropped = []; items = []
+    for i, qid in enumerate(ids):
+        q = qs.get(qid); d = int(q['difficulty']) if q and str(q['difficulty']).isdigit() else None
+        if not q or d is None or not ans.get(qid) or (qid, 'Q') not in url: dropped.append(qid); continue
+        no = int(nos[i]) if i < len(nos) and str(nos[i]).isdigit() else i + 1
+        item = dict(id=qid, d=d, tags=[], year=str(q['year']), n=q['question_number'], exam=(q['school'], str(q['year']), q['semester']), type=None, no=no, unit=ulabel(q['unit'] or ''),
+                    src=f"{short_name(q['school'] or '')} {q['year']} {sem_label(q['semester'])} {q['question_number']}번",
+                    ans=ans[qid], img=os.path.join(imgdir, qid[:13] + '_Q.webp'), sol=None)
+        todo.append((url[(qid, 'Q')], item['img']))
+        if (qid, 'S') in url: item['sol'] = os.path.join(imgdir, qid[:13] + '_S.webp'); todo.append((url[(qid, 'S')], item['sol']))
+        items.append(item)
+    with ThreadPoolExecutor(8) as ex: list(ex.map(lambda a: fetch_img(*a), todo))
+    return ([dict(unit=SIM, qs=items, low=items, high=[], order=[])] if items else []), dropped
+
+def exam_label(job):
+    """원래 시험 이름: 「2025 2학기 기말」."""
+    try:
+        e = http('GET', f"/rest/v1/exam_materials?id=eq.{job['exam_id']}&select=exam_year,semester,exam_type")[0]
+        return f"{e['exam_year']} {e['semester']}학기 {(e['exam_type'] or '').replace('고사', '')}".strip()
+    except Exception: return ''
+
 def img_h(path, w):
     from PIL import Image
     im = Image.open(path); return im.height * w / im.width
@@ -204,7 +242,7 @@ def split_tall(path, limit_mm, w=CW):
 
 
 MIN_SPACE = 22          # 한 열에 두 문제를 넣을 때 문제마다 보장하는 풀이 공간(mm)
-SECTION_CLASS = {'유형 익히기': 'b-type', '연습문제': 'b-prac', '빠른 정답': 'b-quick', '정답과 해설': 'b-sol'}
+SECTION_CLASS = {SIM: 'b-type', '유형 익히기': 'b-type', '연습문제': 'b-prac', '빠른 정답': 'b-quick', '정답과 해설': 'b-sol'}
 class Flow:
     def __init__(self, section, title, sub):
         self.pages = []; self.section = section; self.new_page(BAND)
@@ -224,6 +262,7 @@ def build(job, book, workdir):
     school = job['school']; short = short_name(school); g = (job.get('grade') or '').replace('고', '')
     grade = f'{g}학년' if g else ''
     rel = lambda p: os.path.relpath(p, workdir).replace('\\', '/')
+    sim = job.get('kind') == 'similar'; P0 = 2 if sim else 3; ex_name = f"{short} {job.get('_exam', '')}".strip()          # 비슷한 기출문제는 차례·단원 표지가 없다
     esc = H.escape
 
     def q_html(q):
@@ -264,16 +303,16 @@ def build(job, book, workdir):
 
     pages = []; toc = []; cover_units = []; samples = {}; backs = []
     for k, b in enumerate(book, 1):
-        unit, label, qs, low, high, order = b['unit'], ulabel(b['unit']), b['qs'], b['low'], b['high'], b['order']
-        tno = {t: i for i, t in enumerate(order, 1)}; start = len(pages) + 3; body = []; type_page = {}; prac_start = None
+        unit, label, qs, low, high, order = b['unit'], (ex_name if sim else ulabel(b['unit'])), b['qs'], b['low'], b['high'], b['order']
+        tno = {t: i for i, t in enumerate(order, 1)}; start = len(pages) + P0 - (1 if sim else 0); body = []; type_page = {}; prac_start = None
         if low:
-            f1 = Flow('유형 익히기', '유형 익히기', f'난이도 5 이하 {len(low)}문제를 유형별로, 쉬운 문제부터')
+            f1 = Flow(SIM, SIM, f'{ex_name} 시험과 같은 순서로 {len(low)}문제. 번호는 원래 시험의 문항 번호입니다') if sim else Flow('유형 익히기', '유형 익히기', f'난이도 5 이하 {len(low)}문제를 유형별로, 쉬운 문제부터')
             type_page = flow_q(f1, low, tno, False, {}, start + 1, qs); body += f1.pages
         if high:
             prac_start = start + 1 + len(body)
             f2 = Flow('연습문제', '연습문제', f'난이도 6 이상 {len(high)}문제, 유형 순서대로')
             flow_q(f2, high, tno, True, type_page, prac_start, qs); body += f2.pages
-        f3 = Flow('정답과 해설', '정답과 해설', f'{label} {len(qs)}문제, 문제 번호 순서')
+        f3 = Flow('정답과 해설', '정답과 해설', f'{len(qs)}문제, 문제 번호 순서' if sim else f'{label} {len(qs)}문제, 문제 번호 순서')
         for q in low + high:
             if not q['sol']:
                 f3.place(13, lambda x, y, q=q: f'<div class="item" style="left:{x}mm;top:{y}mm;width:{CW}mm"><div class="sh"><b>{q["no"]}</b><span>{esc(q["src"])}</span><em>정답 {pill(q)}</em></div></div>'); continue
@@ -283,18 +322,19 @@ def build(job, book, workdir):
                     return (f'<div class="item" style="left:{x}mm;top:{y}mm;width:{CW}mm"><div class="sh"><b>{q["no"]}</b>{tag}</div>'
                             f'<div style="height:{hmm}mm;overflow:hidden"><img src="{rel(q["sol"])}" style="width:{CW}mm;margin-top:-{y0 * per}mm"></div></div>')
                 f3.place(hmm + 13, fn)
-        n_ex = len({q['exam'] for q in qs})
-        tc = [(t, sum(1 for q in low if q['type'] == t), sum(1 for q in high if q['type'] == t)) for t in order]
-        rest_n = 0
-        if len(tc) > 11:
-            keep = set(t for t, a, c in sorted(tc, key=lambda x: -(x[1] + x[2]))[:10]); rest = [x for x in tc if x[0] not in keep]
-            rest_n = len(rest); tc = [x for x in tc if x[0] in keep] + [(f'그 밖의 유형 {len(rest)}개', sum(x[1] for x in rest), sum(x[2] for x in rest))]
-        mxt = max(a + c for _, a, c in tc)
-        tbar = ''.join(f'<div class="rw"><b>{esc(nm)}</b><div class="tr"><span style="width:{(a + c) / mxt * 100}%"><i style="width:{c / (a + c) * 100}%"></i></span></div><em>{a + c}문항</em></div>' for nm, a, c in tc)
-        tiles = (f'<div class="tile"><span>유형 익히기</span><b>{len(low)}문항</b><i>{start + 1}쪽</i></div>' if low else '<div class="tile off"><span>유형 익히기</span><b>없음</b><i>난이도 5 이하가 없습니다</i></div>')
-        tiles += f'<div class="tile"><span>연습문제</span><b>{len(high)}문항</b><i>{prac_start}쪽</i></div>' if high else '<div class="tile off"><span>연습문제</span><b>없음</b><i>난이도 6 이상이 없습니다</i></div>'
-        tiles += f'<div class="tile"><span>빠른 정답</span><b>__QUICK{k}__쪽</b><i>채점용</i></div><div class="tile"><span>정답과 해설</span><b>__SOL{k}__쪽</b><i>풀이 전체</i></div>'
-        pages.append(('raw', f"""<div class="page ucover"><div class="chips"><span class="chip">{k}단원</span><span class="chip g">{esc(short)} {grade}</span></div><h1 class="{'long' if len(label) > 7 else ''}">{esc(label)}</h1>
+        if not sim:
+            n_ex = len({q['exam'] for q in qs})
+            tc = [(t, sum(1 for q in low if q['type'] == t), sum(1 for q in high if q['type'] == t)) for t in order]
+            rest_n = 0
+            if len(tc) > 11:
+                keep = set(t for t, a, c in sorted(tc, key=lambda x: -(x[1] + x[2]))[:10]); rest = [x for x in tc if x[0] not in keep]
+                rest_n = len(rest); tc = [x for x in tc if x[0] in keep] + [(f'그 밖의 유형 {len(rest)}개', sum(x[1] for x in rest), sum(x[2] for x in rest))]
+            mxt = max(a + c for _, a, c in tc)
+            tbar = ''.join(f'<div class="rw"><b>{esc(nm)}</b><div class="tr"><span style="width:{(a + c) / mxt * 100}%"><i style="width:{c / (a + c) * 100}%"></i></span></div><em>{a + c}문항</em></div>' for nm, a, c in tc)
+            tiles = (f'<div class="tile"><span>유형 익히기</span><b>{len(low)}문항</b><i>{start + 1}쪽</i></div>' if low else '<div class="tile off"><span>유형 익히기</span><b>없음</b><i>난이도 5 이하가 없습니다</i></div>')
+            tiles += f'<div class="tile"><span>연습문제</span><b>{len(high)}문항</b><i>{prac_start}쪽</i></div>' if high else '<div class="tile off"><span>연습문제</span><b>없음</b><i>난이도 6 이상이 없습니다</i></div>'
+            tiles += f'<div class="tile"><span>빠른 정답</span><b>__QUICK{k}__쪽</b><i>채점용</i></div><div class="tile"><span>정답과 해설</span><b>__SOL{k}__쪽</b><i>풀이 전체</i></div>'
+            pages.append(('raw', f"""<div class="page ucover"><div class="chips"><span class="chip">{k}단원</span><span class="chip g">{esc(short)} {grade}</span></div><h1 class="{'long' if len(label) > 7 else ''}">{esc(label)}</h1>
 <p class="lead">지난 4년 동안 {n_ex}번의 시험에 {len(qs)}문항이 나왔습니다.</p><div class="tiles">{tiles}</div>
 <div class="card"><h2>유형별 출제 비중</h2>{tbar}<p class="cap">진한 부분은 난이도 6 이상(연습문제)의 비중입니다.</p></div></div>""", label, k))
         if 'type' not in samples and low: samples['type'] = start + 1
@@ -317,15 +357,15 @@ def build(job, book, workdir):
     for k, label, low, high, _ in backs:
         its = low + high; rng = f'{its[0]["no"]}~{its[-1]["no"]}번'
         rws = [q_row(q) for q in low + high]
-        q_put(f'<h3>{k}. {esc(label)}<i>{rng}</i></h3>', 20, keep=rws[0][1]); fill[f'__QUICK{k}__'] = str(len(pages) + 3 + len(qpages) - 1)
+        q_put(f'<h3>{esc(label) if sim else str(k) + ". " + esc(label)}<i>{rng}</i></h3>', 20, keep=rws[0][1]); fill[f'__QUICK{k}__'] = str(len(pages) + P0 + len(qpages) - 1)
         for html, h in rws: q_put(html, h)
     for qp in qpages:
-        band = f'<div class="band b-quick" style="left:{ML}mm;top:{MT}mm;width:{PW - 2 * ML}mm"><h2>빠른 정답</h2><p>전체 {tot}문제. 채점부터 하고, 틀린 문제만 뒤쪽 해설을 보세요.</p></div>' if qp['first'] else ''
+        band = f'<div class="band b-quick" style="left:{ML}mm;top:{MT}mm;width:{PW - 2 * ML}mm"><h2>빠른 정답</h2><p>{"" if sim else "전체 "}{tot}문제. 채점부터 하고, 틀린 문제만 뒤쪽 해설을 보세요.</p></div>' if qp['first'] else ''
         qp['html'] = [band + ''.join(f'<div class="quick" style="left:{ML + c * (CW + GAP)}mm;top:{MT + qp["top"]}mm;width:{CW}mm">{"".join(rows_)}</div>' for c, rows_ in enumerate(qp['cols']))]
-        pages.append(('body', qp, '전체 단원', None))
-    samples['quick'] = len(pages) + 3 - len(qpages)
+        pages.append(('body', qp, ex_name if sim else '전체 단원', None))
+    samples['quick'] = len(pages) + P0 - len(qpages)
     for k, label, low, high, sol_pages in backs:
-        fill[f'__SOL{k}__'] = str(len(pages) + 3)
+        fill[f'__SOL{k}__'] = str(len(pages) + P0)
         for p in sol_pages: pages.append(('body', p, label, k))
     for t in toc: t['quick'] = int(fill[f'__QUICK{t["k"]}__']); t['sol'] = int(fill[f'__SOL{t["k"]}__'])
     mxu = max(u[1] for u in cover_units)
@@ -344,20 +384,26 @@ def build(job, book, workdir):
 <h1 class="{'long' if len(ctitle) > 8 else ''}">{esc(ctitle)}<br>유형 문제집</h1><p class="lead">우리 학교가 낸 문제를 유형별로 다시 묶었습니다.<br>빠른 정답과 해설이 함께 들어 있습니다.</p>
 <div class="card"><h2>단원별 문항 수</h2>{ubar}<p class="cap">진한 부분은 난이도 6 이상(연습문제)의 비중입니다.</p></div></div>""",
            f"""<div class="page contents"><h1>차례</h1>{toc_rows}{how}<div class="pn">2</div></div>"""]
-    for i, (kind, p, label, k) in enumerate(pages, 3):
+    if sim:
+        allq = book[0]['qs']; uc = collections.Counter(q['unit'] for q in allq); mxs = max(uc.values()); sch = len({q['exam'][0] for q in allq})
+        sbar = ''.join(f'<div class="rw"><b>{esc(u)}</b><div class="tr"><span style="width:{n / mxs * 100}%"></span></div><em>{n}문항</em></div>' for u, n in uc.most_common(8))
+        out = [f"""<div class="page cover"><div class="logo">Σ 수학ETF</div><div class="chips"><span class="chip">{grade}</span><span class="chip">{tot}문항</span><span class="chip g">{esc(job.get('_exam', ''))}</span></div>
+<h1 class="{'long' if len(ctitle) > 8 else ''}">{esc(ctitle)}<br>비슷한 기출문제</h1><p class="lead">이 시험의 문항마다 가장 비슷한 다른 학교 기출문제를 한 문제씩 골랐습니다.<br>번호는 원래 시험의 문항 번호와 같고, 빠른 정답과 해설은 맨 뒤에 있습니다.</p>
+<div class="card"><h2>단원별 문항 수</h2>{sbar}<p class="cap">{sch}개 학교·모의고사의 기출에서 골랐습니다.</p></div></div>"""]
+    for i, (kind, p, label, k) in enumerate(pages, P0):
         if kind == 'raw':
             for a, b in fill.items(): p = p.replace(a, b)
             out.append(p); continue
         side = 'r' if i % 2 else 'l'
-        tab = f'<div class="tab" style="top:{50 + ((k - 1) % 7) * 30}mm"><b>{k}</b><span>{esc(label[:6])}</span></div>' if k else ''
+        tab = f'<div class="tab" style="top:{50 + ((k - 1) % 7) * 30}mm"><b>{k}</b><span>{esc(label[:6])}</span></div>' if k and not sim else ''
         rule = '' if p['top'] is None else f'<div class="rule" style="left:{PW / 2}mm;top:{MT + p["top"]}mm;height:{CH - p["top"]}mm"></div>'
         out.append(f'<div class="page body {SECTION_CLASS[p["section"]]}-page {side}">{tab}<div class="head"><b>{esc(label)}</b><span>{p["section"]}</span></div>'
-                   f'{rule}{"".join(p["html"])}<div class="pn">{i}</div><div class="fn">{esc(short)} {grade} 유형 문제집</div></div>')
+                   f'{rule}{"".join(p["html"])}<div class="pn">{i}</div><div class="fn">{esc(ex_name + " 비슷한 기출문제" if sim else short + " " + grade + " 유형 문제집")}</div></div>')
     kx = 'https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/'
     font = 'file:///' + os.path.abspath(FONT).replace('\\', '/')
     doc = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="{kx}katex.min.css"><script src="{kx}katex.min.js"></script><style>{CSS.replace("__FONT__", font)}</style></head><body>{"".join(out)}'
            "<script>document.querySelectorAll('.m').forEach(function(e){try{katex.render(e.textContent,e,{throwOnError:false})}catch(x){}});document.body.dataset.ok='1'</script></body></html>")
-    info = dict(school=school, short=short, grade=grade, total=tot, low=sum(u[2] for u in cover_units), high=sum(u[3] for u in cover_units), units=[u[0] for u in cover_units], years=yr, samples=samples, toc=toc)
+    info = dict(kind='similar' if sim else 'booklet', exam=job.get('_exam', ''), school=school, short=short, grade=grade, total=tot, low=sum(u[2] for u in cover_units), high=sum(u[3] for u in cover_units), units=[u[0] for u in cover_units], years=yr, samples=samples, toc=toc)
     return doc, info
 
 
@@ -439,7 +485,9 @@ def shrink(pdf):
 def bake(job):
     import fitz
     t0 = time.time(); jid = job['id']; wd = os.path.join(WORK, jid); os.makedirs(os.path.join(wd, 'img'), exist_ok=True)
-    book, dropped = load(job, os.path.join(wd, 'img'))
+    sim = job.get('kind') == 'similar'
+    if sim: job['_exam'] = exam_label(job)
+    book, dropped = (load_similar if sim else load)(job, os.path.join(wd, 'img'))
     if not book: raise RuntimeError('실을 문항이 없음')
     doc, info = build(job, book, wd)
     hp = os.path.join(wd, 'book.html'); open(hp, 'w', encoding='utf-8').write(doc); pdf = os.path.join(wd, 'book.pdf')
@@ -457,7 +505,7 @@ def bake(job):
     d = fitz.open(pdf); n_pages = len(d)
     if d[0].get_drawings()[0]['rect'][2] < d[0].rect.width - 3: raise RuntimeError('책이 줄어서 찍힘(쪽 밖으로 넘친 내용)')
     shot = lambda no, dpi: d[no - 1].get_pixmap(dpi=dpi).tobytes('png')
-    cover = shot(1, 96); s = info['samples']; sample_pages = [x for x in (3, s.get('type'), s.get('prac'), s.get('quick')) if x]
+    cover = shot(1, 96); s = info['samples']; sample_pages = list(dict.fromkeys(x for x in ((2, 3, s.get('quick'), s.get('quick', 0) + 1) if info.get('kind') == 'similar' else (3, s.get('type'), s.get('prac'), s.get('quick'))) if x and x <= n_pages))
     sample_png = [shot(no, 80) for no in sample_pages]; d.close()
     info.update(pages=n_pages, dropped=len(dropped), sec=round(time.time() - t0, 1), bytes=os.path.getsize(pdf), katex_err=m_err)
     return pdf, cover, sample_png, info
@@ -472,6 +520,18 @@ def register(job, pdf, cover, sample_png, info):
         p = f'store/samples/booklet-{jid}-{i}.png'; put('hwpx', p, png, 'image/png'); samples.append(p)
     us = info['units']; ulist = ', '.join(us) if len(us) <= 3 else f'{us[0]} 외 {len(us) - 1}단원'
     n = info['total']
+    if info.get('kind') == 'similar':
+        name = f'{info["short"]} {info["grade"]} {info["exam"]}'
+        row = dict(slug='booklet-' + jid.replace('-', '')[:16], series=SIM_SERIES, title=f'{name} · 비슷한 기출문제', subtitle=f'{name} 시험과 문항마다 가장 비슷한 다른 학교 기출 {n}문항 — 빠른 정답·해설 포함',
+                   grade=job.get('grade'), subject=None,
+                   description=(f'{info["school"]} {info["grade"]} {info["exam"]} 시험의 문항마다, 다른 학교 기출문제 가운데 가장 비슷한 문제를 한 문제씩 골라 같은 순서로 실었습니다.\n'
+                                '번호는 원래 시험의 문항 번호와 같아서, 틀렸던 번호만 골라 다시 풀어 볼 수 있습니다. 빠른 정답과 문제별 해설은 책 맨 뒤에 모았습니다.'),
+                   contents={'시험': name, '문항': f'{n}문항', '분량': f'{info["pages"]}쪽 PDF'},
+                   contents_description='책 표지 뒤에 문제가 원래 시험과 같은 순서로 나오고, 빠른 정답과 정답과 해설은 책 맨 뒤에 모았습니다. 문제마다 출처(학교·연도·시험·번호)와 난이도가 적혀 있습니다.',
+                   usage_notes='원래 시험을 푼 뒤, 같은 번호의 비슷한 문제로 한 번 더 풀어 보세요. 빠른 정답으로 먼저 채점한 뒤 틀린 문제만 해설을 보면 됩니다.',
+                   cover_path=cover_path, cover_text_color='#1C2430', sample_paths=samples, price=SIM_PRICE, published=PUBLISH, sort_order=9000, pdf_path=pdf_path)
+        got = http('POST', '/rest/v1/store_books?on_conflict=slug', row, {**JSONH, 'Prefer': 'return=representation,resolution=merge-duplicates'})
+        return got[0]['id'], row['slug']
     row = dict(slug='booklet-' + jid.replace('-', '')[:16], series=SERIES, title=f'{info["short"]} {info["grade"]} 유형 문제집 · {ulist}',
                subtitle=f'{info["years"]} {info["short"]} 기출 {n}문항을 유형별로 — 빠른 정답·해설 포함', grade=job.get('grade'), subject=None,
                description=(f'{info["school"]} {info["grade"]} 시험에 {info["years"]}년 동안 실제로 나온 문제 {n}문항을 단원별·유형별로 다시 묶은 문제집입니다.\n'
@@ -505,7 +565,7 @@ def run_job(job, owned=''):
 
 
 def one():
-    got = http('GET', '/rest/v1/booklet_jobs?select=id&status=eq.pending&kind=eq.booklet&order=created_at&limit=1')
+    got = http('GET', '/rest/v1/booklet_jobs?select=id&status=eq.pending&order=created_at&limit=1')
     if not got: return False
     jid = got[0]['id']
     mine = patch(jid, {'status': 'working', 'started_at': 'now', 'worker': NAME}, '&status=eq.pending')   # 먼저 잡은 쪽만

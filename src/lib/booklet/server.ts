@@ -2,7 +2,8 @@ import 'server-only';
 import crypto from 'crypto';
 import { createAdminClient } from '@/utils/supabase/server-admin';
 import { SUBJECT_UNITS } from '@/lib/curriculum';
-import { BOOKLET_MIN_QUESTIONS, BOOKLET_PRICE_PER_QUESTION, BOOKLET_YEARS } from './config';
+import { BOOKLET_MIN_QUESTIONS, BOOKLET_PRICE_PER_QUESTION, BOOKLET_YEARS, SIMILAR_MIN_QUESTIONS, SIMILAR_MIN_SCORE } from './config';
+import { buildSourceDbId } from '@/lib/examKey';
 
 export type BookletUnit = { unit: string; n: number; low: number; high: number };
 type Row = { id: string; unit: string | null; difficulty: string | null };
@@ -60,6 +61,11 @@ export async function requestBooklet(userId: string, school: string, grade: stri
     const ids = all.filter(r => picked.includes(r.unit!)).map(r => r.id).sort();
     if (!picked.length || ids.length < BOOKLET_MIN_QUESTIONS) throw new BookletError(`${BOOKLET_MIN_QUESTIONS}문항(${(BOOKLET_MIN_QUESTIONS * BOOKLET_PRICE_PER_QUESTION).toLocaleString()}원) 이상이 되도록 단원을 더 골라 주세요.`, 400);
     const set_hash = crypto.createHash('sha256').update(['booklet', school, grade, picked.join(','), ids.join(',')].join('|')).digest('hex');
+    return enqueue(userId, set_hash, { kind: 'booklet', school, grade, units: picked, question_ids: ids });
+}
+
+/** 같은 구성(set_hash)이 있으면 그 작업을, 없으면 새 작업을 줄에 세우고 상태를 돌려준다. */
+async function enqueue(userId: string, set_hash: string, row: Record<string, unknown>): Promise<BookletState> {
     const sb = createAdminClient();
     const find = async () => (await sb.from('booklet_jobs').select('*').eq('set_hash', set_hash).maybeSingle()).data;
     let job = await find();
@@ -67,7 +73,7 @@ export async function requestBooklet(userId: string, school: string, grade: stri
         // 한 사람이 동시에 여러 권을 굽게 두지 않는다(일꾼 한 대).
         const { count } = await sb.from('booklet_jobs').select('id', { count: 'exact', head: true }).eq('requested_by', userId).in('status', ['pending', 'working']);
         if ((count || 0) >= 1) throw new BookletError('앞서 요청한 문제집을 만들고 있습니다. 끝난 뒤 다시 시도해 주세요.', 429);
-        const { error } = await sb.from('booklet_jobs').insert({ kind: 'booklet', set_hash, school, grade, units: picked, question_ids: ids, requested_by: userId });
+        const { error } = await sb.from('booklet_jobs').insert({ ...row, set_hash, requested_by: userId });
         if (error && error.code !== '23505') throw new Error('문제집 요청을 접수하지 못했습니다.');
         job = await find();
         if (!job) throw new Error('문제집 요청을 접수하지 못했습니다.');
@@ -85,3 +91,46 @@ export async function bookletState(id: string): Promise<BookletState | null> {
 }
 
 export class BookletError extends Error { constructor(message: string, public status: number) { super(message); } }
+
+// ── 비슷한 기출문제 한 회분 ─────────────────────────────────────────────
+type Pick = { no: number; id: string; score: number };
+export type SimilarPlan = { school: string; grade: string; key: string; total: number; picks: Pick[] };
+
+/**
+ * 그 시험의 문항마다, 미리 재정렬해 둔 유사 문항(question_similar.rerank) 가운데 다른 학교 기출 하나를 고른다.
+ * 점수가 높은 것부터 보되 같은 문제를 두 번 쓰지 않는다. 10문항이 안 되거나 시험의 70%를 못 채우면 팔지 않는다(null).
+ */
+export async function similarPlan(examId: string): Promise<SimilarPlan | null> {
+    const sb = createAdminClient();
+    const { data: exam } = await sb.from('exam_materials').select('id,school,grade,exam_year,semester,exam_type,subject,source_db_id').eq('id', examId).maybeSingle();
+    const grade = bookletGrade(exam?.grade); const key = exam ? buildSourceDbId(exam) : null;
+    if (!exam?.school || !grade || !key) return null;
+    const { data: qs } = await sb.from('questions').select('id,question_number').eq('source_db_id', key).eq('work_status', 'sorted').order('question_number').limit(60);
+    if (!qs || qs.length < SIMILAR_MIN_QUESTIONS) return null;
+    const { data: sims } = await sb.from('question_similar').select('question_id,neighbors').eq('basis', 'rerank').in('question_id', qs.map(q => q.id));
+    const near = new Map<string, [string, number][]>();
+    for (const r of sims || []) near.set(r.question_id, ((r.neighbors || []) as any[]).filter(n => Array.isArray(n) && typeof n[1] === 'number' && n[1] >= SIMILAR_MIN_SCORE).slice(0, 12).map(n => [String(n[0]), Number(n[1])]));
+    const cand = [...new Set([...near.values()].flat().map(n => n[0]))];
+    const ok = new Set<string>();
+    for (let i = 0; i < cand.length; i += 100) {
+        const { data } = await sb.from('questions').select('id,school,work_status,difficulty').in('id', cand.slice(i, i + 100));
+        for (const m of data || []) if (m.work_status === 'sorted' && m.school && m.school !== exam.school && /^[1-9]$/.test(String(m.difficulty ?? ''))) ok.add(m.id);
+    }
+    const used = new Set<string>(); const picks: Pick[] = [];
+    for (const q of qs) {
+        const hit = (near.get(q.id) || []).find(n => ok.has(n[0]) && !used.has(n[0]));
+        if (hit) { used.add(hit[0]); picks.push({ no: Number(q.question_number) || picks.length + 1, id: hit[0], score: hit[1] }); }
+    }
+    if (picks.length < SIMILAR_MIN_QUESTIONS || picks.length < qs.length * 0.7) return null;
+    return { school: exam.school, grade, key, total: qs.length, picks };
+}
+
+/** 비슷한 기출문제 한 회분 굽기를 맡긴다. 같은 시험·같은 선택이면 이미 구운 책으로 간다. */
+export async function requestSimilar(userId: string, examId: string): Promise<BookletState> {
+    const plan = await similarPlan(examId);
+    if (!plan) throw new BookletError('이 시험지는 아직 비슷한 기출문제를 만들 수 없습니다.', 400);
+    const ids = plan.picks.map(p => p.id);
+    const set_hash = crypto.createHash('sha256').update(['similar', plan.key, ids.join(',')].join('|')).digest('hex');
+    // units 칸에는 원래 시험의 문항 번호를 같은 순서로 담는다(일꾼이 그 번호를 그대로 찍는다).
+    return enqueue(userId, set_hash, { kind: 'similar', school: plan.school, grade: plan.grade, exam_id: examId, units: plan.picks.map(p => String(p.no)), question_ids: ids });
+}
