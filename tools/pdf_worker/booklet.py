@@ -95,6 +95,13 @@ def eq2tex(s):
         if t == s: break
         s = t
     s = s.replace('\u27e8', '{').replace('\u27e9', '}').replace('\u27ea', '{').replace('\u27eb', '}')
+    # 행렬·경우 나눔(한글 수식: 행은 #, 칸은 &) — 가장 안쪽부터
+    env = {'pmatrix': 'pmatrix', 'bmatrix': 'bmatrix', 'dmatrix': 'vmatrix', 'matrix': 'matrix', 'cases': 'cases'}
+    for _ in range(6):
+        t = re.sub(r'(?<![A-Za-z\\])(pmatrix|bmatrix|dmatrix|matrix|cases)\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}',
+                   lambda m: '\\begin{%s}%s\\end{%s}' % (env[m.group(1)], m.group(2).replace('#', ' ' + chr(92) * 2 + ' '), env[m.group(1)]), s)
+        if t == s: break
+        s = t
     return re.sub(r'\s+', ' ', s).strip()
 
 
@@ -402,7 +409,7 @@ def build(job, book, workdir):
     kx = 'https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/'
     font = 'file:///' + os.path.abspath(FONT).replace('\\', '/')
     doc = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="{kx}katex.min.css"><script src="{kx}katex.min.js"></script><style>{CSS.replace("__FONT__", font)}</style></head><body>{"".join(out)}'
-           "<script>document.querySelectorAll('.m').forEach(function(e){try{katex.render(e.textContent,e,{throwOnError:false})}catch(x){}});document.body.dataset.ok='1'</script></body></html>")
+           "<script>document.querySelectorAll('.m').forEach(function(e){try{katex.render(e.textContent,e,{throwOnError:true})}catch(x){e.className='mx';e.textContent='해설 참조'}});document.body.dataset.ok='1'</script></body></html>")
     info = dict(kind='similar' if sim else 'booklet', exam=job.get('_exam', ''), school=school, short=short, grade=grade, total=tot, low=sum(u[2] for u in cover_units), high=sum(u[3] for u in cover_units), units=[u[0] for u in cover_units], years=yr, samples=samples, toc=toc)
     return doc, info
 
@@ -495,7 +502,8 @@ def bake(job):
     try:
         pg.goto('file:///' + hp.replace('\\', '/'), wait_until='networkidle', timeout=120000); pg.wait_for_selector('body[data-ok]', timeout=60000)
         pg.evaluate('document.fonts.ready'); pg.wait_for_timeout(1500)
-        m_all, m_ok, m_err = pg.locator('.m').count(), pg.locator('.m .katex').count(), pg.locator('.katex-error').count()
+        m_all, m_ok, m_err = pg.locator('.m').count(), pg.locator('.m .katex').count(), pg.locator('.mx').count()
+        if m_err: log(f'그리지 못해 「해설 참조」로 바꾼 정답 수식 {m_err}')
         if m_all != m_ok: raise RuntimeError(f'수식 그리기 실패 {m_ok}/{m_all}')
         over = pg.evaluate('[...document.querySelectorAll(".page")].map((p, i) => p.scrollWidth > p.clientWidth + 1 ? i + 1 : 0).filter(Boolean)')
         if over: log(f'쪽 밖으로 넘친 내용 {over}')
