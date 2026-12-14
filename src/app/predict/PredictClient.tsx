@@ -4,7 +4,7 @@ import {sendToExamCart} from '@/lib/questions/handoff';
 import BundlePassGate from '@/components/BundlePassGate';
 import { usePassInfo } from '@/lib/usePassInfo';
 import FeatureExplanation from '@/components/FeatureExplanation';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Wand2, Lock, Loader2, Download, FileText } from 'lucide-react';
 import { downloadPdf } from '@/lib/pdfDownload';
@@ -63,37 +63,10 @@ export default function PredictClient({ richSchools }: Props) {
         if (!subjectTouched) setSubject(subjectFor(grade, sem, curriculum));
     }, [grade, sem, curriculum, subjectTouched]);
 
-    // 과목 바뀌면 그 과목 단원 전체 선택 (시험지 상세에서 범위를 들고 왔으면 그 단원만)
-    const [backPath, setBackPath] = useState('/predict');   // 로그인 뒤 채워 둔 조건 그대로 돌아오게
-    useEffect(() => { if (window.location.search.includes('school=')) setBackPath('/predict' + window.location.search); }, []);
-    const prefillUnits = useRef<{ subject: string; units: string[] } | null>(null);
+    // 과목 바뀌면 그 과목 단원 전체 선택
     useEffect(() => {
-        const all = SUBJECT_UNITS[subject] || [];
-        const pre = prefillUnits.current;
-        if (pre && pre.subject === subject) { prefillUnits.current = null; setSelectedLabels(pre.units); return; }
-        setSelectedLabels(all);
+        setSelectedLabels(SUBJECT_UNITS[subject] || []);
     }, [subject]);
-
-    // [12/14] 시험지 상세 「○○고 예상문제」 줄에서 오면 학교·학년·학기·시험·과목·범위를 채워 둔다.
-    //   주소로만 받고(ISR 유지), 목록에 없는 값은 버린다.
-    useEffect(() => {
-        const q = new URLSearchParams(window.location.search);
-        const sc = (q.get('school') || '').trim().slice(0, 40);
-        if (!sc) return;
-        setSchool(sc);
-        const g = q.get('g'); if (g && ['1', '2', '3'].includes(g)) setGrade(`고${g}`);
-        const se = q.get('sem'); if (se === '1' || se === '2') setSem(se);
-        const ty = q.get('type'); if (ty === '중간' || ty === '기말') setExamType(ty);
-        const sub = q.get('subject') || '';
-        const cur = CURRICULA.find((c) => (c.subjects as readonly string[]).includes(sub));
-        if (cur && SUBJECT_UNITS[sub]) {
-            const units = (q.get('units') || '').split(',').filter((u) => SUBJECT_UNITS[sub].includes(u));
-            if (units.length) prefillUnits.current = { subject: sub, units };
-            setCurriculum(cur.id); setSubjectTouched(true); setSubject(sub);
-            if (units.length && sub === subject) { prefillUnits.current = null; setSelectedLabels(units); }
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
 
     const toggleLabel = (l: string) => setSelectedLabels((prev) => prev.includes(l) ? prev.filter((x) => x !== l) : [...prev, l]);
 
@@ -197,7 +170,7 @@ export default function PredictClient({ richSchools }: Props) {
                     <div className="rd-tl-gate">
                         <h2>학교별 예상문제 만들기</h2>
                         <p>회원가입 후 무료로 이용할 수 있어요.</p>
-                        <Link href={`/login?next=${encodeURIComponent(backPath)}`} className="rd-btn rd-btn-primary">로그인하고 시작하기</Link>
+                        <Link href="/login?next=%2Fpredict" className="rd-btn rd-btn-primary">로그인하고 시작하기</Link>
                         <Link href="/signup" className="rd-btn rd-btn-gray">무료로 가입하기</Link>
                     </div>
                 </div>

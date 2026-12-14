@@ -13,7 +13,6 @@ import PaidMaterialChoice from '@/components/PaidMaterialChoice';
 import { schoolDestination } from '@/lib/discovery';
 import { getSchoolAddress } from '@/lib/school-address';
 import ReportSchoolButton from '@/components/ReportSchoolButton';
-import { CURRICULA, SUBJECT_UNITS, unitVariants } from '@/lib/curriculum';
 
 type Props = {
   row: any;
@@ -65,19 +64,6 @@ export default function ExamDetailV2({ row, previews, questionCount, sourceKey, 
   const maxUnit = Math.max(1, ...units.map(u => u.count));
   const hasMore = otherYears.length > 0 || relatedExams.length > 0;
   const examName = `${row.grade ? `${row.grade}학년 ` : ''}${period} ${row.exam_type || ''}`.trim();
-  // [12/14] 옆 칸 「이 시험지로 만들기」 — 숨어 있던 길(유사문제 시험지·예상문제)을 한 칸에 모은다.
-  const similarHref = canStartWithQuestions ? `${createHref}&variant=similar1` : null;
-  const predictHref = (() => {
-    const g = String(row.grade ?? ''), sem = String(row.semester ?? ''), type = String(row.exam_type || '');
-    const kind = type.includes('중간') ? '중간' : type.includes('기말') ? '기말' : '';
-    if (isMock || !row.school || !['1', '2', '3'].includes(g) || !['1', '2'].includes(sem) || !kind) return null;
-    if (!SUBJECT_UNITS[subject] || !CURRICULA.some(c => c.subjects.includes(subject))) return null;
-    const got = new Set((composition?.byUnit || []).map(u => u.unit));
-    const range = SUBJECT_UNITS[subject].filter(label => unitVariants(label).some(v => got.has(v)));
-    const q = new URLSearchParams({ school: row.school, g, sem, type: kind, subject });
-    if (range.length) q.set('units', range.join(','));
-    return { href: `/predict?${q.toString()}`, title: `${String(row.school).replace(/등학교$/, '')} ${sem}학기 ${kind} 예상문제`, sub: range.length ? `${subject} · 이 시험 범위로` : `${subject} 예상문제 세트` };
-  })();
   const nearArea = nearbyExams.some(e => e.district && e.district === row.district) ? row.district : row.region;
 
   return (
@@ -143,24 +129,7 @@ export default function ExamDetailV2({ row, previews, questionCount, sourceKey, 
                 <div className="rd-get-stack">
                   {row.free_pdf_url && <FreeProblemCTA compact examId={row.id} filename={`${row.school}_${row.exam_year}_${row.grade}_${row.semester}_${row.exam_type}_문제.pdf`} sourceKey={sourceKey} school={row.school} createHref={createHref} hasSolutionMaterial={hasSolutionMaterial && paidMaterials.length > 0} />}
                   {hasSolutionMaterial && <PaidMaterialChoice examId={row.id} title={previewLabel} materials={paidMaterials} />}
-                  {hasDb && (similarHref || predictHref) ? <div className="rd-make">
-                    <h3>이 시험지로 만들기</h3>
-                    {similarHref && <Link href={similarHref} rel="nofollow" className="rd-make-row is-best">
-                      <i aria-hidden="true">1</i>
-                      <span><b>비슷한 문제로 한 회 더 <em>추천</em></b><small>{questionCount}문항을 문항마다 가장 비슷한 기출로 바꿔서</small></span>
-                      <ChevronRight size={18} aria-hidden="true" />
-                    </Link>}
-                    <Link href={createHref} className="rd-make-row">
-                      <i aria-hidden="true">{similarHref ? 2 : 1}</i>
-                      <span><b>{canStartWithQuestions ? `이 ${questionCount}문항에서 골라 만들기` : '문항 출제 자료 확인하기'}</b><small>필요한 문항만 골라 새 시험지로</small></span>
-                      <ChevronRight size={18} aria-hidden="true" />
-                    </Link>
-                    {predictHref && <Link href={predictHref.href} rel="nofollow" className="rd-make-row">
-                      <i aria-hidden="true">{similarHref ? 3 : 2}</i>
-                      <span><b>{predictHref.title}</b><small>{predictHref.sub}</small></span>
-                      <ChevronRight size={18} aria-hidden="true" />
-                    </Link>}
-                  </div> : hasDb && <Link href={createHref} className="rd-get-row">
+                  {hasDb && <Link href={createHref} className="rd-get-row">
                     <span><b>{canStartWithQuestions ? `${questionCount}문항으로 시험지 만들기` : '문항 출제 자료 확인하기'}</b><small>필요한 문항만 골라 새 시험지로</small></span>
                     <ChevronRight size={22} aria-hidden="true" />
                   </Link>}

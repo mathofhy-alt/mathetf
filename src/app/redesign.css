@@ -341,18 +341,6 @@ a.rd-exam-school:hover { color: var(--rd-ink); }
 .rd .rd-get-row b { display: block; font-size: 19px; font-weight: 800; }
 .rd .rd-get-row small { display: block; margin-top: 6px; font-size: 15px; color: var(--rd-sub); }
 .rd .rd-get-row svg { flex: none; color: var(--rd-icon); }
-/* [12/14] 옆 칸 「이 시험지로 만들기」 — 한 줄이던 만들기를 세 줄로 */
-.rd .rd-make { border-radius: 28px; padding: 22px 12px 12px; background: var(--rd-zone); }
-.rd .rd-make h3 { margin: 0 12px 10px; font-size: 19px; font-weight: 800; color: var(--rd-text); }
-.rd .rd-make-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; padding: 14px 12px; border: 2px solid transparent; border-radius: 16px; background: #fff; text-decoration: none; color: var(--rd-text); }
-.rd .rd-make-row:hover { border-color: var(--rd-tint); }
-.rd .rd-make-row.is-best, .rd .rd-make-row.is-best:hover { border-color: var(--rd-ink); }
-.rd .rd-make-row i { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--rd-tint); color: var(--rd-ink); font-style: normal; font-size: 14px; font-weight: 800; }
-.rd .rd-make-row span { flex: 1; min-width: 0; }
-.rd .rd-make-row b { display: block; font-size: 16px; font-weight: 800; }
-.rd .rd-make-row em { display: inline-block; margin-left: 4px; padding: 1px 7px; border-radius: 999px; background: var(--rd-ink); color: #fff; font-style: normal; font-size: 11px; font-weight: 700; vertical-align: 2px; }
-.rd .rd-make-row small { display: block; margin-top: 2px; font-size: 13px; color: var(--rd-sub); }
-.rd .rd-make-row svg { flex: none; color: var(--rd-icon); }
 .rd .rd-op-nudge { margin-top: 16px; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; border: 0; border-radius: 20px; padding: 18px 22px; background: var(--rd-tint); font: inherit; text-align: left; cursor: pointer; }
 .rd .rd-op-nudge span { font-size: 16px; font-weight: 700; color: var(--rd-text); }
 .rd .rd-op-nudge b { font-size: 14px; font-weight: 800; color: var(--rd-ink); white-space: nowrap; }
