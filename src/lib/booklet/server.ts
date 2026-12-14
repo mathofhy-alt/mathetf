@@ -105,20 +105,23 @@ export async function similarPlan(examId: string): Promise<SimilarPlan | null> {
     const { data: exam } = await sb.from('exam_materials').select('id,school,grade,exam_year,semester,exam_type,subject,source_db_id').eq('id', examId).maybeSingle();
     const grade = bookletGrade(exam?.grade); const key = exam ? buildSourceDbId(exam) : null;
     if (!exam?.school || !grade || !key) return null;
-    const { data: qs } = await sb.from('questions').select('id,question_number').eq('source_db_id', key).eq('work_status', 'sorted').order('question_number').limit(60);
+    const { data: qs } = await sb.from('questions').select('id,question_number,plain_text').eq('source_db_id', key).eq('work_status', 'sorted').order('question_number').limit(60);
     if (!qs || qs.length < SIMILAR_MIN_QUESTIONS) return null;
     const { data: sims } = await sb.from('question_similar').select('question_id,neighbors').eq('basis', 'rerank').in('question_id', qs.map(q => q.id));
     const near = new Map<string, [string, number][]>();
     for (const r of sims || []) near.set(r.question_id, ((r.neighbors || []) as any[]).filter(n => Array.isArray(n) && typeof n[1] === 'number' && n[1] >= SIMILAR_MIN_SCORE).slice(0, 12).map(n => [String(n[0]), Number(n[1])]));
     const cand = [...new Set([...near.values()].flat().map(n => n[0]))];
-    const ok = new Set<string>();
+    // 본문이 원래 문제와 글자까지 똑같은 후보(같은 문제가 다른 학교에도 실린 경우)는 건너뛴다.
+    const flat = (t: unknown) => String(t ?? '').replace(/\s+/g, '');
+    const ok = new Set<string>(); const body = new Map<string, string>();
     for (let i = 0; i < cand.length; i += 100) {
-        const { data } = await sb.from('questions').select('id,school,work_status,difficulty').in('id', cand.slice(i, i + 100));
-        for (const m of data || []) if (m.work_status === 'sorted' && m.school && m.school !== exam.school && /^[1-9]$/.test(String(m.difficulty ?? ''))) ok.add(m.id);
+        const { data } = await sb.from('questions').select('id,school,work_status,difficulty,plain_text').in('id', cand.slice(i, i + 100));
+        for (const m of data || []) if (m.work_status === 'sorted' && m.school && m.school !== exam.school && /^[1-9]$/.test(String(m.difficulty ?? ''))) { ok.add(m.id); body.set(m.id, flat(m.plain_text)); }
     }
     const used = new Set<string>(); const picks: Pick[] = [];
     for (const q of qs) {
-        const hit = (near.get(q.id) || []).find(n => ok.has(n[0]) && !used.has(n[0]));
+        const mine = flat((q as any).plain_text);
+        const hit = (near.get(q.id) || []).find(n => ok.has(n[0]) && !used.has(n[0]) && !(mine.length > 20 && body.get(n[0]) === mine));
         if (hit) { used.add(hit[0]); picks.push({ no: Number(q.question_number) || picks.length + 1, id: hit[0], score: hit[1] }); }
     }
     if (picks.length < SIMILAR_MIN_QUESTIONS || picks.length < qs.length * 0.7) return null;
