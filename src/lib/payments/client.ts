@@ -80,7 +80,7 @@ export async function confirmPayment(userId: string, paymentId: string, kind = '
     }
     clearPendingPayment(userId, data.kind || kind, paymentId);
     clearPaymentReview(userId, data.kind || kind, paymentId);
-    return data;
+    return { ...data, paymentId };   // 결제 결과 화면(/payments/return)으로 넘길 주문 번호
 }
 
 type CartInput = { kind: 'cart'; [key: string]: unknown };

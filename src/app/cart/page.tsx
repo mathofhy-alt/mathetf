@@ -1,5 +1,6 @@
 "use client";
 
+import { gaEvent } from '@/lib/analytics/ga';
 import { payOrder } from '@/lib/payments/client';
 import PendingOrderNotice from '@/components/payments/PendingOrderNotice';
 import React, { useState, useEffect } from 'react';
@@ -55,8 +56,10 @@ export default function CartPage() {
         if (!user || cartCount === 0 || pointsStatus !== 'ready' || isCheckingOut) return;
         setIsCheckingOut(true);
         try {
-            await payOrder(user, {kind:'cart',items,usedPoints});
-            window.location.href='/mypage';
+            const paid = await payOrder(user, {kind:'cart',items,usedPoints});
+            // [12/18 대표] PC 결제창도 결제 결과 화면을 거친다(완료 문구를 볼 수 있게). 모바일은 결제사가 같은 화면으로 돌려보낸다.
+            if (paid?.paymentId && !paid.alreadyProcessed) gaEvent('purchase', { transaction_id: paid.paymentId, value: paid.amount, currency: 'KRW', kind: paid.kind });
+            window.location.href = paid?.paymentId ? `/payments/return?paymentId=${encodeURIComponent(paid.paymentId)}` : '/mypage';
         } catch(e:any) { alert(e.message); }
         finally { setIsCheckingOut(false); }
     };

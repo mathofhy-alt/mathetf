@@ -11,12 +11,14 @@ type Unit = { unit: string; n: number; low: number; high: number };
 
 // [12/14 대표] 시험지 상세 「우리 학교 유형 문제집」(학생용). 이 학교가 최근 4개년에 낸 문제를 단원·유형별로 묶은 PDF.
 // 단원을 고르면 그 구성으로 책을 굽고(처음 한 번, 1분 안쪽) 서점 책 화면으로 넘어가 결제한다. 같은 구성은 다음부터 바로 넘어간다.
-export default function BookletCard({ examId, school, grade, examUnits }: { examId: string; school: string; grade: string | number; examUnits: string[] }) {
+// brief: 결제 결과 팝업용 — 이 시험의 단원만 먼저 보이고 나머지는 「다른 단원도 고르기」로 편다.
+export default function BookletCard({ examId, school, grade, examUnits, brief = false }: { examId: string; school: string; grade: string | number; examUnits: string[]; brief?: boolean }) {
   const router = useRouter();
   const [units, setUnits] = useState<Unit[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [wait, setWait] = useState<BookletWait | null>(null);   // 굽는 동안의 진행 표시(없으면 버튼)
   const [notice, setNotice] = useState('');
+  const [showAll, setShowAll] = useState(false);
   const alive = useRef(true);
 
   useEffect(() => {
@@ -37,6 +39,8 @@ export default function BookletCard({ examId, school, grade, examUnits }: { exam
   const total = units.filter(u => picked.includes(u.unit)).reduce((s, u) => s + u.n, 0);
   if (units.reduce((s, u) => s + u.n, 0) < BOOKLET_MIN_QUESTIONS) return null;
   const short = bookletShort(school);
+  const mine = units.filter(u => examUnits.includes(u.unit));
+  const shown = brief && !showAll && mine.length ? mine : units;
   const toggle = (unit: string) => setPicked(p => p.includes(unit) ? p.filter(u => u !== unit) : [...p, unit]);
 
   const make = async () => {
@@ -76,11 +80,12 @@ export default function BookletCard({ examId, school, grade, examUnits }: { exam
     <p className="rd-bk-desc">{short}가 최근 4년 동안 낸 문제를 단원·유형별로 묶었습니다. 빠른 정답과 해설이 들어 있습니다.</p>
     <fieldset className="rd-fmt" disabled={!!wait}>
       <legend className="sr-only">단원 고르기</legend>
-      {units.map(u => <label key={u.unit} className={`rd-fmt-opt ${picked.includes(u.unit) ? 'is-on' : ''}`}>
+      {shown.map(u => <label key={u.unit} className={`rd-fmt-opt ${picked.includes(u.unit) ? 'is-on' : ''}`}>
         <span><input type="checkbox" checked={picked.includes(u.unit)} onChange={() => toggle(u.unit)} />{bookletUnitLabel(u.unit)}</span>
         <b>{u.n}문항</b>
       </label>)}
     </fieldset>
+    {shown.length < units.length && <button type="button" className="rd-bk-more" disabled={!!wait} onClick={() => setShowAll(true)}>다른 단원도 고르기 ({units.length - shown.length}개)</button>}
     <p className="rd-bk-sum"><span>{total}문항 × {BOOKLET_PRICE_PER_QUESTION}원</span><b>{(total * BOOKLET_PRICE_PER_QUESTION).toLocaleString()}원</b></p>
     {notice && <p role="alert" className="rd-op-error">{notice}</p>}
     {wait ? <BookletProgress wait={wait} noun="문제집을" />

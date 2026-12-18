@@ -4,14 +4,19 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { createClient } from '@/utils/supabase/client';
 import { gaEvent } from '@/lib/analytics/ga';
+import { X } from 'lucide-react';
+import BookletCard from '@/components/BookletCard';
+import { BOOKLET_MIN_QUESTIONS } from '@/lib/booklet/config';
 import { clearPendingPayment, rememberPaymentReview, clearPaymentReview } from '@/lib/payments/client';
-// 결제사 상태를 서버에서 확정한 뒤 복구 포인터를 정리하고 구매 내역으로 이동한다.
+type BoughtExam = { id: string; school: string; grade: string; units: string[] };
+// 결제사 상태를 서버에서 확정한 뒤 복구 포인터를 정리하고 완료 문구를 보여 준다(구매 내역은 버튼으로).
 export default function PaymentReturn() {
     const [message,setMessage] = useState('결제 결과를 확인하고 있습니다.');
     const [done,setDone] = useState(false);
     const [busy,setBusy] = useState(false);
     const [unpaid,setUnpaid] = useState(false);
     const [choice,setChoice] = useState(false);
+    const [offer,setOffer] = useState<BoughtExam | null>(null);   // 유료 시험지 파일을 산 뒤 권하는 유형 문제집
     const verifying = useRef(false);
     async function verify() {
         if (verifying.current) return;
@@ -44,8 +49,22 @@ export default function PaymentReturn() {
             const {data:{user}} = await createClient().auth.getUser();
             if(user) { clearPendingPayment(user.id, data.kind, paymentId); clearPaymentReview(user.id, data.kind, paymentId); }
             if (!data.alreadyProcessed) gaEvent('purchase', { transaction_id: paymentId, value: data.amount, currency: 'KRW', kind: data.kind });
-            setDone(true); setMessage(data.kind==='topup' ? `${data.points.toLocaleString()} 포인트 충전이 완료되었습니다.` : data.hasStoreBooks ? '책 구매가 완료되었습니다. 마이페이지 구매 내역에서 책을 받거나 이용할 수 있습니다.' : '결제가 완료되었습니다. 이용권은 시험지 만들기에 바로 적용되고, 자료는 마이페이지 구매 내역에서 받을 수 있습니다.');
-            window.location.replace('/mypage');
+            // [12/18 대표] 완료 문구를 볼 수 있게 자동으로 넘기지 않는다. 산 것에 맞춰 문구를 고르고, 유료 시험지 파일을 샀으면 그 학교 유형 문제집을 권한다.
+            let bought: { files: number; others: number; exams: BoughtExam[] } | null = null;
+            if (data.kind !== 'topup' && !data.hasStoreBooks) bought = await fetch(`/api/payments/bought?paymentId=${encodeURIComponent(paymentId)}`).then(r => r.ok ? r.json() : null).catch(() => null);
+            setDone(true);
+            setMessage(data.kind==='topup' ? `${data.points.toLocaleString()} 포인트 충전이 완료되었습니다.`
+                : data.hasStoreBooks ? '책 구매가 완료되었습니다. 마이페이지 구매 내역에서 책을 받거나 이용할 수 있습니다.'
+                : bought && bought.files > 0 && bought.others === 0 ? '결제가 완료되었습니다. 구매한 자료는 내 보관함의 구매 내역에서 바로 받을 수 있습니다.'
+                : bought && bought.files === 0 && bought.others > 0 ? '결제가 완료되었습니다. 이용권은 시험지 만들기에 바로 적용됩니다.'
+                : '결제가 완료되었습니다. 이용권은 시험지 만들기에 바로 적용되고, 자료는 마이페이지 구매 내역에서 받을 수 있습니다.');
+            const exam = bought?.exams?.[0];
+            if (exam) {
+                // 문제집으로 묶을 문항이 모자란 학교는 권하지 않는다(카드가 스스로 숨는 기준과 같다).
+                const units = await fetch(`/api/booklet?school=${encodeURIComponent(exam.school)}&grade=${encodeURIComponent(exam.grade)}`).then(r => r.ok ? r.json() : null).catch(() => null);
+                const total = (units?.units || []).reduce((sum: number, u: { n: number }) => sum + u.n, 0);
+                if (total >= BOOKLET_MIN_QUESTIONS) setOffer(exam);
+            }
         } catch (e:any) { setMessage(e.message || '같은 주문의 결과를 다시 확인해주세요.'); }
         finally { verifying.current = false; setBusy(false); }
     }
@@ -63,5 +82,22 @@ export default function PaymentReturn() {
             </div>
         </div>
         <Link className="rd-auth-home" href="/">홈으로 돌아가기</Link>
+        {offer && <div className="rd rd-overlay" style={{ zIndex: 300 }} onClick={e => { if (e.target === e.currentTarget) setOffer(null); }}>
+            <div className="rd-modal rd-modal-sm rd-cart-ret-offer" role="dialog" aria-modal="true" aria-labelledby="ret-offer-title">
+                <div className="rd-modal-head">
+                    <div>
+                        <h2 id="ret-offer-title" className="rd-modal-title">결제가 완료되었습니다</h2>
+                        <p className="rd-modal-sub">구매한 자료는 내 보관함의 구매 내역에서 받을 수 있습니다.</p>
+                    </div>
+                    <button type="button" className="rd-modal-x" aria-label="닫기" onClick={() => setOffer(null)}><X size={20} /></button>
+                </div>
+                <div className="rd-modal-body">
+                    <BookletCard examId={offer.id} school={offer.school} grade={offer.grade} examUnits={offer.units} brief />
+                </div>
+                <div className="rd-modal-actions">
+                    <Link href="/mypage" className="rd-btn rd-btn-gray rd-btn-block">괜찮아요 · 구매한 자료 받으러 가기</Link>
+                </div>
+            </div>
+        </div>}
     </div>;
 }

@@ -340,6 +340,8 @@ a.rd-exam-school:hover { color: var(--rd-ink); }
 .rd .rd-bk .rd-fmt-opt { padding: 13px 18px; font-size: 16px; }
 .rd .rd-bk .rd-fmt-opt b { font-size: 15px; color: var(--rd-sub); }
 .rd .rd-bk-sum { margin: 16px 2px 0; display: flex; justify-content: space-between; align-items: baseline; font-size: 15px; color: var(--rd-sub); }
+.rd .rd-bk-more { margin: 10px 2px 0; padding: 6px 0; border: 0; background: none; font-size: 15px; font-weight: 700; color: var(--rd-ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.rd .rd-bk-more:disabled { opacity: .5; cursor: default; }
 .rd .rd-bk-sum b { font-size: 22px; font-weight: 800; color: var(--rd-text); }
 .rd .rd-bk-prog { margin-top: 16px; border-radius: 14px; background: #fff; box-shadow: inset 0 0 0 1px #DDE2E7; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
 .rd .rd-bk-prog-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 16px; font-weight: 700; color: var(--rd-text); }
@@ -1334,6 +1336,8 @@ a.rd-rg-name:hover { color: var(--rd-ink); }
 .rd.rd-cart-ret .rd-cart-ret-actions { margin-top: 24px; display: flex; flex-direction: column; gap: 8px; }
 .rd.rd-cart-ret .rd-cart-ret-actions .rd-btn { min-height: 52px; }
 .rd.rd-cart-ret .rd-cart-ret-actions .rd-btn:disabled { opacity: .5; cursor: wait; }
+.rd .rd-cart-ret-offer .rd-get-card { padding: 22px; border-radius: 22px; }
+.rd .rd-cart-ret-offer .rd-modal-actions { margin-top: 16px; }
 
 /* 강사 안내·사용법 (10/7) */
 /* /teacher, /guide. 옛 library 표면 규칙(h1 굵기 500 등)이 남아 있어도 이기도록 h1 에는 .site-suite 를 앞에 붙였다 */
