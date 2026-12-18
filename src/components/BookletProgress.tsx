@@ -49,10 +49,10 @@ export default function BookletProgress({ wait, noun }: { wait: BookletWait; nou
   const known = wait.phase === 'done' || !!prog;
   const pct = wait.phase === 'done' ? 100 : Math.floor(shown);
   const head = wait.phase === 'done' ? '다 됐습니다'
-    : wait.phase === 'queue' ? `앞에 ${wait.ahead}권이 있습니다`
+    : wait.phase === 'queue' ? (wait.ahead > 0 ? `앞에 ${wait.ahead}권이 있습니다` : '곧 만들기 시작합니다')
     : wait.phase === 'prep' ? `${noun} 준비하고 있습니다` : `${noun} 만들고 있습니다`;
   const line = wait.phase === 'done' ? '미리보기 화면으로 넘어갑니다'
-    : wait.phase === 'queue' ? '차례가 되면 바로 만들기 시작합니다'
+    : wait.phase === 'queue' ? (wait.ahead > 0 ? '차례가 되면 바로 만들기 시작합니다' : '일꾼이 요청을 받는 중')
     : wait.phase === 'prep' ? '요청을 보내는 중'
     : prog ? stageLine(prog) : '1분쯤 걸립니다';
   const step = wait.phase === 'done' ? '완료' : prog?.stage && STEP[prog.stage] ? `${STEP[prog.stage]}/5 단계` : '';

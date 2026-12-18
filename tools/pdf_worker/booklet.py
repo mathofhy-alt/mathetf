@@ -57,9 +57,9 @@ JSONH = {'Content-Type': 'application/json', 'Prefer': 'return=representation'}
 def patch(jid, fields, cond=''): return http('PATCH', f'/rest/v1/booklet_jobs?id=eq.{jid}{cond}', fields, JSONH)
 # ───────── 진행률 ─────────
 # [12/18 대표] 굽는 동안 카드에 실제 진행률을 보여 준다 — 단계가 바뀔 때와 그림을 받는 동안(1초에 한 번) booklet_jobs.progress 에 적는다.
-# 단계별 구간은 실측한 시간 비중(12/18 87문항 책: 그림 20%·쪽 짜기 17%·PDF 찍기 38%·다듬기 20%). 그림 받기(img)와 다듬기(pack)만 낱개로 세어지고
+# 단계별 구간은 아이윈브 서버에서 잰 시간 비중(12/18 87문항 58초: 그림 12%·쪽 짜기 21%·PDF 찍기 19%·다듬기 43%. 내 PC 는 다듬기가 20%로 다르다). 그림 받기(img)와 다듬기(pack)만 낱개로 세어지고
 # 나머지는 단계가 끝날 때 오른다 — 화면은 hi(그 단계의 끝)까지 천천히 채운다. 적기에 실패해도 굽기는 그대로 간다(칸이 없는 DB 면 그 뒤로는 적지 않는다).
-STAGES = {'load': (2, 5), 'img': (5, 25), 'layout': (25, 45), 'pdf': (45, 72), 'pack': (72, 88), 'save': (88, 92), 'upload': (92, 99)}
+STAGES = {'load': (2, 5), 'img': (5, 18), 'layout': (18, 38), 'pdf': (38, 56), 'pack': (56, 92), 'save': (92, 94), 'upload': (94, 99)}
 _prog = {'at': 0.0, 'stage': None, 'off': False, 'seen': []}
 import threading
 _prog_lock = threading.Lock()
