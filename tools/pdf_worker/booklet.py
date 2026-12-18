@@ -11,7 +11,7 @@
 - 유형 = question_types 의 코드(이름·순서는 question_type_defs). 정답 = 해설(미주) 첫 문단. 정답이 안 뽑히는 문항은 싣지 않는다.
 - 값은 문항당 50원. 열쇠는 config.json(서버) 또는 저장소의 .env.local(내 PC 시험).
 """
-import collections, datetime, html as H, io, json, os, re, sys, time, traceback, urllib.parse, urllib.request, uuid
+import collections, datetime, html as H, io, json, os, re, sys, time, traceback, urllib.error, urllib.parse, urllib.request, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRICE_PER_QUESTION = 50   # 실제 값은 사이트(src/lib/booklet/config.ts)가 맞춘다
@@ -55,6 +55,38 @@ def http(method, path, body=None, headers=None, raw=False, timeout=120):
 
 JSONH = {'Content-Type': 'application/json', 'Prefer': 'return=representation'}
 def patch(jid, fields, cond=''): return http('PATCH', f'/rest/v1/booklet_jobs?id=eq.{jid}{cond}', fields, JSONH)
+# ───────── 진행률 ─────────
+# [12/18 대표] 굽는 동안 카드에 실제 진행률을 보여 준다 — 단계가 바뀔 때와 그림을 받는 동안(1초에 한 번) booklet_jobs.progress 에 적는다.
+# 단계별 구간은 실측한 시간 비중(12/18 87문항 책: 그림 20%·쪽 짜기 17%·PDF 찍기 38%·다듬기 20%). 그림 받기(img)와 다듬기(pack)만 낱개로 세어지고
+# 나머지는 단계가 끝날 때 오른다 — 화면은 hi(그 단계의 끝)까지 천천히 채운다. 적기에 실패해도 굽기는 그대로 간다(칸이 없는 DB 면 그 뒤로는 적지 않는다).
+STAGES = {'load': (2, 5), 'img': (5, 25), 'layout': (25, 45), 'pdf': (45, 72), 'pack': (72, 88), 'save': (88, 92), 'upload': (92, 99)}
+_prog = {'at': 0.0, 'stage': None, 'off': False, 'seen': []}
+import threading
+_prog_lock = threading.Lock()
+def progress(jid, stage, done=0, total=0):
+    lo, hi = STAGES[stage]; pct = int(lo + (hi - lo) * (done / total if total else 0))
+    with _prog_lock:
+        now = time.time(); new = stage != _prog['stage']
+        if new: _prog['stage'] = stage; _prog['seen'].append((stage, now))
+        if _prog['off'] or (not new and now - _prog['at'] < 1.0 and done < total): return
+        _prog['at'] = now
+    try: http('PATCH', f'/rest/v1/booklet_jobs?id=eq.{jid}&status=eq.working', {'progress': {'pct': pct, 'hi': hi, 'stage': stage, 'done': done, 'total': total}}, {'Content-Type': 'application/json', 'Prefer': 'return=minimal'}, timeout=15)
+    except urllib.error.HTTPError as e:
+        if e.code == 400: _prog['off'] = True; log('progress 칸이 없어 진행률을 적지 않음')
+    except Exception: pass
+
+
+def fetch_all(job, todo):
+    """그림을 8장씩 동시에 받으며 받은 장수를 진행률로 적는다."""
+    from concurrent.futures import ThreadPoolExecutor
+    n = [0]; lock = threading.Lock(); progress(job['id'], 'img', 0, len(todo))
+    def one_img(a):
+        fetch_img(*a)
+        with lock: n[0] += 1; k = n[0]
+        progress(job['id'], 'img', k, len(todo))
+    with ThreadPoolExecutor(8) as ex: list(ex.map(one_img, todo))
+
+
 def rows(table, select, ids, col='id', extra='', size=80):
     out = []
     for i in range(0, len(ids), size):
@@ -187,7 +219,7 @@ def load(job, imgdir):
         low = sorted([q for q in items if q['d'] <= 5], key=skey); high = sorted([q for q in items if q['d'] >= 6], key=skey)
         for q in low + high: q['no'] = seq = seq + 1          # 번호는 책 전체 연번
         book.append(dict(unit=u, qs=items, low=low, high=high, order=order))
-    with ThreadPoolExecutor(8) as ex: list(ex.map(lambda a: fetch_img(*a), todo))
+    fetch_all(job, todo)
     return book, dropped
 
 
@@ -221,7 +253,7 @@ def load_similar(job, imgdir):
         todo.append((url[(qid, 'Q')], item['img']))
         if (qid, 'S') in url: item['sol'] = os.path.join(imgdir, qid[:13] + '_S.webp'); todo.append((url[(qid, 'S')], item['sol']))
         items.append(item)
-    with ThreadPoolExecutor(8) as ex: list(ex.map(lambda a: fetch_img(*a), todo))
+    fetch_all(job, todo)
     return ([dict(unit=SIM, qs=items, low=items, high=[], order=[])] if items else []), dropped
 
 def exam_label(job):
@@ -471,11 +503,12 @@ def reset_browser():
     _pw = _browser = None
 
 
-def shrink(pdf):
+def shrink(pdf, jid=None):
     """PDF 안 캡쳐 그림을 회색 16단계(4비트)로 다시 담는다. 글자 그림이라 보기엔 같고 파일은 40% 로 준다."""
     import fitz, zlib, numpy as np
     d = fitz.open(pdf); seen = set()
-    for pg in d:
+    for no, pg in enumerate(d, 1):
+        if jid: progress(jid, 'pack', no, len(d))
         for im in pg.get_images(full=True):
             x = im[0]
             if x in seen or im[1]: continue
@@ -486,6 +519,7 @@ def shrink(pdf):
             if q.shape[1] % 2: q = np.pad(q, ((0, 0), (0, 1)), constant_values=15)
             d.update_stream(x, zlib.compress(((q[:, 0::2] << 4) | q[:, 1::2]).astype(np.uint8).tobytes(), 9), new=False, compress=False)
             for k, v in (('ColorSpace', '/DeviceGray'), ('BitsPerComponent', '4'), ('Filter', '/FlateDecode'), ('DecodeParms', 'null')): d.xref_set_key(x, k, v)
+    if jid: progress(jid, 'save')
     tmp = pdf + '.tmp'; d.save(tmp, garbage=4, deflate=True); d.close(); os.replace(tmp, pdf)
 
 
@@ -494,8 +528,10 @@ def bake(job):
     t0 = time.time(); jid = job['id']; wd = os.path.join(WORK, jid); os.makedirs(os.path.join(wd, 'img'), exist_ok=True)
     sim = job.get('kind') == 'similar'
     if sim: job['_exam'] = exam_label(job)
+    progress(jid, 'load')
     book, dropped = (load_similar if sim else load)(job, os.path.join(wd, 'img'))
     if not book: raise RuntimeError('실을 문항이 없음')
+    progress(jid, 'layout')
     doc, info = build(job, book, wd)
     hp = os.path.join(wd, 'book.html'); open(hp, 'w', encoding='utf-8').write(doc); pdf = os.path.join(wd, 'book.pdf')
     pg = browser().new_page()
@@ -507,9 +543,11 @@ def bake(job):
         if m_all != m_ok: raise RuntimeError(f'수식 그리기 실패 {m_ok}/{m_all}')
         over = pg.evaluate('[...document.querySelectorAll(".page")].map((p, i) => p.scrollWidth > p.clientWidth + 1 ? i + 1 : 0).filter(Boolean)')
         if over: log(f'쪽 밖으로 넘친 내용 {over}')
+        progress(jid, 'pdf')
         pg.pdf(path=pdf, prefer_css_page_size=True, print_background=True)
     finally: pg.close()
-    shrink(pdf)
+    shrink(pdf, jid)
+    progress(jid, 'save')
     d = fitz.open(pdf); n_pages = len(d)
     if d[0].get_drawings()[0]['rect'][2] < d[0].rect.width - 3: raise RuntimeError('책이 줄어서 찍힘(쪽 밖으로 넘친 내용)')
     shot = lambda no, dpi: d[no - 1].get_pixmap(dpi=dpi).tobytes('png')
@@ -520,7 +558,7 @@ def bake(job):
 
 
 def register(job, pdf, cover, sample_png, info):
-    jid = job['id']; put = lambda bucket, path, data, ct: http('POST', f'/storage/v1/object/{bucket}/{path}', data, {'Content-Type': ct, 'x-upsert': 'true'}, timeout=300)
+    jid = job['id']; progress(jid, 'upload'); put = lambda bucket, path, data, ct: http('POST', f'/storage/v1/object/{bucket}/{path}', data, {'Content-Type': ct, 'x-upsert': 'true'}, timeout=300)
     pdf_path = f'store/pdf/booklet-{jid.replace("-", "")[:16]}.pdf'; put('exam-materials', pdf_path, open(pdf, 'rb').read(), 'application/pdf')
     cover_path = f'store/covers/booklet-{jid}.png'; put('hwpx', cover_path, cover, 'image/png')
     samples = []

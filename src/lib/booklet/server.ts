@@ -38,7 +38,15 @@ export async function bookletUnits(school: string, grade: string): Promise<Bookl
     return [...map.values()].sort((a, b) => rank(a.unit) - rank(b.unit));
 }
 
-export type BookletState = { id: string; status: 'pending' | 'working' | 'ready' | 'error'; slug?: string; price?: number; questions?: number; ahead?: number };
+export type BookletProgress = { pct: number; hi?: number; stage?: string; done?: number; total?: number };
+export type BookletState = { id: string; status: 'pending' | 'working' | 'ready' | 'error'; slug?: string; price?: number; questions?: number; ahead?: number; progress?: BookletProgress };
+
+// [12/18] 일꾼이 적은 진행률(booklet_jobs.progress). 칸이 없거나 값이 이상하면 없는 것으로 본다(화면은 퍼센트 없이 기다린다).
+function progressOf(job: any): BookletProgress | undefined {
+    const p = job?.progress; const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+    if (!p || typeof p !== 'object' || num(p.pct) === undefined) return undefined;
+    return { pct: Math.max(0, Math.min(99, p.pct)), hi: num(p.hi), stage: typeof p.stage === 'string' ? p.stage.slice(0, 12) : undefined, done: num(p.done), total: num(p.total) };
+}
 
 async function stateOf(job: any): Promise<BookletState> {
     const sb = createAdminClient();
@@ -54,6 +62,7 @@ async function stateOf(job: any): Promise<BookletState> {
         const { count } = await sb.from('booklet_jobs').select('id', { count: 'exact', head: true }).in('status', ['pending', 'working']).lt('created_at', job.created_at);
         return { id: job.id, status: 'pending', ahead: count || 0 };
     }
+    if (job.status === 'working') return { id: job.id, status: 'working', progress: progressOf(job) };
     return { id: job.id, status: job.status };
 }
 

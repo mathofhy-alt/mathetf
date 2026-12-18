@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BookOpen } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
+import BookletProgress, { type BookletWait } from '@/components/BookletProgress';
 import { BOOKLET_MIN_QUESTIONS, BOOKLET_PRICE_PER_QUESTION, bookletShort, bookletUnitLabel } from '@/lib/booklet/config';
 
 type Unit = { unit: string; n: number; low: number; high: number };
@@ -14,7 +15,7 @@ export default function BookletCard({ examId, school, grade, examUnits }: { exam
   const router = useRouter();
   const [units, setUnits] = useState<Unit[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
-  const [busy, setBusy] = useState('');
+  const [wait, setWait] = useState<BookletWait | null>(null);   // 굽는 동안의 진행 표시(없으면 버튼)
   const [notice, setNotice] = useState('');
   const alive = useRef(true);
 
@@ -39,30 +40,33 @@ export default function BookletCard({ examId, school, grade, examUnits }: { exam
   const toggle = (unit: string) => setPicked(p => p.includes(unit) ? p.filter(u => u !== unit) : [...p, unit]);
 
   const make = async () => {
-    if (busy || total < BOOKLET_MIN_QUESTIONS) return;
+    if (wait || total < BOOKLET_MIN_QUESTIONS) return;
     setNotice('');
     const { data: { session } } = await createClient().auth.getSession();
     if (!session) { router.push(`/login?next=${encodeURIComponent(`/exam/${examId}`)}`); return; }
-    setBusy('문제집을 준비하고 있습니다');
+    setWait({ phase: 'prep' });
     try {
       let res = await fetch('/api/booklet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ school, grade, units: picked }) });
       let state = await res.json();
       if (!res.ok) throw new Error(state?.error || '잠시 후 다시 시도해 주세요.');
       // 처음 만드는 구성이면 굽는 동안 기다린다(보통 1분 안쪽). 5분이 넘으면 멈추고 안내한다.
-      for (let i = 0; state.status !== 'ready' && i < 150; i++) {
+      for (let i = 0; state.status !== 'ready' && i < 200; i++) {
         if (state.status === 'error') throw new Error('문제집을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.');
         if (!alive.current) return;
-        setBusy(state.status === 'pending' && state.ahead ? `앞에 ${state.ahead}권이 있습니다. 잠시만 기다려 주세요` : '문제집을 만들고 있습니다. 1분쯤 걸립니다');
-        await new Promise(r => setTimeout(r, 2000));
+        setWait(state.status === 'pending' ? { phase: 'queue', ahead: state.ahead || 0 } : { phase: 'work', prog: state.progress });
+        await new Promise(r => setTimeout(r, 1500));
         res = await fetch(`/api/booklet?id=${state.id}`);
         state = await res.json();
         if (!res.ok) throw new Error(state?.error || '잠시 후 다시 시도해 주세요.');
       }
       if (state.status !== 'ready' || !state.slug) throw new Error('문제집을 만드는 데 시간이 걸리고 있습니다. 잠시 후 다시 눌러 주세요.');
+      setWait({ phase: 'done' });
+      await new Promise(r => setTimeout(r, 700));   // 100% 를 잠깐 보여 주고 넘어간다
+      if (!alive.current) return;
       router.push(`/store/${state.slug}`);
     } catch (e: any) {
       setNotice(e?.message || '잠시 후 다시 시도해 주세요.');
-      setBusy('');
+      setWait(null);
     }
   };
 
@@ -70,7 +74,7 @@ export default function BookletCard({ examId, school, grade, examUnits }: { exam
     <p className="rd-get-kicker">{short} 시험 대비</p>
     <h2 className="rd-get-title">우리 학교 유형 문제집</h2>
     <p className="rd-bk-desc">{short}가 최근 4년 동안 낸 문제를 단원·유형별로 묶었습니다. 빠른 정답과 해설이 들어 있습니다.</p>
-    <fieldset className="rd-fmt" disabled={!!busy}>
+    <fieldset className="rd-fmt" disabled={!!wait}>
       <legend className="sr-only">단원 고르기</legend>
       {units.map(u => <label key={u.unit} className={`rd-fmt-opt ${picked.includes(u.unit) ? 'is-on' : ''}`}>
         <span><input type="checkbox" checked={picked.includes(u.unit)} onChange={() => toggle(u.unit)} />{bookletUnitLabel(u.unit)}</span>
@@ -79,7 +83,8 @@ export default function BookletCard({ examId, school, grade, examUnits }: { exam
     </fieldset>
     <p className="rd-bk-sum"><span>{total}문항 × {BOOKLET_PRICE_PER_QUESTION}원</span><b>{(total * BOOKLET_PRICE_PER_QUESTION).toLocaleString()}원</b></p>
     {notice && <p role="alert" className="rd-op-error">{notice}</p>}
-    <button type="button" onClick={make} disabled={!!busy || total < BOOKLET_MIN_QUESTIONS} className="rd-cart-btn"><BookOpen size={18} aria-hidden="true" />{busy || (total < BOOKLET_MIN_QUESTIONS ? `${BOOKLET_MIN_QUESTIONS}문항 이상 골라 주세요` : '문제집 보러 가기')}</button>
-    <p className="rd-get-foot">다음 화면에서 미리보기를 확인하고 결제합니다.</p>
+    {wait ? <BookletProgress wait={wait} noun="문제집을" />
+      : <button type="button" onClick={make} disabled={total < BOOKLET_MIN_QUESTIONS} className="rd-cart-btn"><BookOpen size={18} aria-hidden="true" />{total < BOOKLET_MIN_QUESTIONS ? `${BOOKLET_MIN_QUESTIONS}문항 이상 골라 주세요` : '문제집 보러 가기'}</button>}
+    <p className="rd-get-foot">{wait ? <>다 되면 미리보기 화면으로 넘어갑니다.<br />나갔다 와도 이어집니다.</> : '다음 화면에서 미리보기를 확인하고 결제합니다.'}</p>
   </div>;
 }
