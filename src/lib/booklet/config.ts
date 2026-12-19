@@ -1,3 +1,4 @@
+import { SUBJECT_UNITS } from '@/lib/curriculum';
 // [12/14 대표] 학교별 유형 문제집 — 그 학교의 최근 4개년 기출을 단원·유형별로 다시 묶어 PDF 한 권으로 판다(학생용).
 // 같은 구성은 한 번만 굽고(booklet_jobs → 아이윈브 일꾼 tools/pdf_worker/booklet.py) 서점 책 한 권으로 등록해 둔다. 결제·받기는 서점 책과 같다.
 export const BOOKLET_SERIES = '학교별 유형 문제집';
@@ -35,3 +36,18 @@ export const SIMILAR_MIN_QUESTIONS = 10;
 export const SIMILAR_MIN_SCORE = 70;   // 재정렬 점수: 90↑ 숫자만 다른 문제, 70~89 설정이 바뀐 문제. 그 아래는 싣지 않는다
 // 서점 목록·사이트맵·검색에 싣지 않는, 시험지 상세에서 만들어 사는 책들.
 export const isBookletSeries = (series?: string | null) => series === BOOKLET_SERIES || series === BOOKLET_SIMILAR_SERIES;
+
+// [12/19 대표] 학교 이름으로 바로 만드는 화면(/booklet)은 학년 없이 과목으로 묶는다(자사고처럼 진도가 학년과 안 맞는 학교가 있다).
+// 과목은 지금 교육과정 기준으로 단원 이름에서 정한다(옛 수학(상)의 평면좌표는 공통수학2 로, 옛 수학(하)의 순열과 조합은 공통수학1 로).
+// 「도함수의 활용」처럼 두 과목에 같은 이름으로 있는 단원만 문항에 적힌 과목을 따른다(수학II → 미적분I, 미적분 → 미적분II).
+// [새 이름, 화면에 괄호로 덧붙일 옛 이름, 문항 DB 의 옛 과목 값]
+export const BOOKLET_SUBJECTS: { label: string; old: string; was: string }[] = [
+    { label: '공통수학1', old: '수학 상', was: '수학(상)' }, { label: '공통수학2', old: '수학 하', was: '수학(하)' }, { label: '대수', old: '수학I', was: '수학I' },
+    { label: '미적분I', old: '수학II', was: '수학II' }, { label: '미적분II', old: '미적분', was: '미적분' }, { label: '확률과통계', old: '', was: '' }, { label: '기하', old: '', was: '' },
+];
+export function bookletSubjectOf(unit?: string | null, raw?: string | null): string | null {
+    const mine = BOOKLET_SUBJECTS.find(x => x.label === raw || (x.was && x.was === raw))?.label || null;
+    const cand = BOOKLET_SUBJECTS.filter(x => unit && (SUBJECT_UNITS[x.label] || []).includes(unit)).map(x => x.label);
+    if (cand.length === 1) return cand[0];
+    return cand.length ? (mine && cand.includes(mine) ? mine : cand[0]) : mine;
+}

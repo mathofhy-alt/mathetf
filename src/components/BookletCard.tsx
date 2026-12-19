@@ -12,7 +12,11 @@ type Unit = { unit: string; n: number; low: number; high: number };
 // [12/14 대표] 시험지 상세 「우리 학교 유형 문제집」(학생용). 이 학교가 최근 4개년에 낸 문제를 단원·유형별로 묶은 PDF.
 // 단원을 고르면 그 구성으로 책을 굽고(처음 한 번, 1분 안쪽) 서점 책 화면으로 넘어가 결제한다. 같은 구성은 다음부터 바로 넘어간다.
 // brief: 결제 결과 팝업용 — 이 시험의 단원만 먼저 보이고 나머지는 「다른 단원도 고르기」로 편다.
-export default function BookletCard({ examId, school, grade, examUnits, brief = false }: { examId: string; school: string; grade: string | number; examUnits: string[]; brief?: boolean }) {
+// startEmpty: 학교 이름으로 바로 들어온 화면(/booklet) — 시험 범위를 모르니 아무 단원도 골라 두지 않는다.
+// subject: 그 화면에서 고른 과목 — 학년을 가리지 않고 그 과목 단원만 보여 주고, 과목으로 책을 만든다(과목은 BookletFinder 가 고르게 한다).
+// where: 어디에 놓인 카드인지(exam·school·menu·paid). 보인 횟수·누른 횟수를 남긴다(feature_usage booklet_view / booklet_click).
+const log = (feature: string, title: string) => { fetch('/api/log/feature', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ feature, title }), keepalive: true }).catch(() => {}); };
+export default function BookletCard({ examId, school, grade = '', examUnits, brief = false, startEmpty = false, subject, where = 'exam', loginNext }: { examId: string; school: string; grade?: string | number; examUnits: string[]; brief?: boolean; startEmpty?: boolean; subject?: string; where?: string; loginNext?: string }) {
   const router = useRouter();
   const [units, setUnits] = useState<Unit[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
@@ -20,20 +24,33 @@ export default function BookletCard({ examId, school, grade, examUnits, brief = 
   const [notice, setNotice] = useState('');
   const [showAll, setShowAll] = useState(false);
   const alive = useRef(true);
+  const box = useRef<HTMLDivElement>(null);
+  const tag = `${where}|${bookletShort(school)}|${subject || grade}`;
 
   useEffect(() => {
     alive.current = true;
-    fetch(`/api/booklet?school=${encodeURIComponent(school)}&grade=${encodeURIComponent(String(grade))}`)
+    fetch(`/api/booklet?school=${encodeURIComponent(school)}${subject ? `&subject=${encodeURIComponent(subject)}` : `&grade=${encodeURIComponent(String(grade))}`}`)
       .then(r => r.ok ? r.json() : null)
       .then(d => {
         if (!alive.current || !d?.units?.length) return;
         setUnits(d.units);
         const mine = d.units.filter((u: Unit) => examUnits.includes(u.unit)).map((u: Unit) => u.unit);
-        setPicked(mine.length ? mine : d.units.map((u: Unit) => u.unit));
+        setPicked(mine.length ? mine : startEmpty ? [] : d.units.map((u: Unit) => u.unit));
       }).catch(() => {});
     return () => { alive.current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [school, grade, examUnits.join(',')]);
+  }, [school, grade, subject, examUnits.join(',')]);
+
+  // 카드가 실제로 화면에 들어왔을 때 한 번만 센다(아래쪽에 있어 못 본 것과 보고 지나친 것을 가르려고).
+  const shownOnce = !!units && units.reduce((s, u) => s + u.n, 0) >= BOOKLET_MIN_QUESTIONS;
+  useEffect(() => {
+    const el = box.current;
+    if (!shownOnce || !el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { log('booklet_view', tag); io.disconnect(); } }, { threshold: 0.4 });
+    io.observe(el);
+    return () => io.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownOnce, tag]);
 
   if (!units) return null;
   const total = units.filter(u => picked.includes(u.unit)).reduce((s, u) => s + u.n, 0);
@@ -46,11 +63,12 @@ export default function BookletCard({ examId, school, grade, examUnits, brief = 
   const make = async () => {
     if (wait || total < BOOKLET_MIN_QUESTIONS) return;
     setNotice('');
+    log('booklet_click', `${tag}|${total}`);
     const { data: { session } } = await createClient().auth.getSession();
-    if (!session) { router.push(`/login?next=${encodeURIComponent(`/exam/${examId}`)}`); return; }
+    if (!session) { router.push(`/login?next=${encodeURIComponent(loginNext || `/exam/${examId}`)}`); return; }
     setWait({ phase: 'prep' });
     try {
-      let res = await fetch('/api/booklet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ school, grade, units: picked }) });
+      let res = await fetch('/api/booklet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(subject ? { school, subject, units: picked } : { school, grade, units: picked }) });
       let state = await res.json();
       if (!res.ok) throw new Error(state?.error || '잠시 후 다시 시도해 주세요.');
       // 처음 만드는 구성이면 굽는 동안 기다린다(보통 1분 안쪽). 5분이 넘으면 멈추고 안내한다.
@@ -74,10 +92,11 @@ export default function BookletCard({ examId, school, grade, examUnits, brief = 
     }
   };
 
-  return <div className="rd-get-card is-zone rd-bk">
+  return <div ref={box} className="rd-get-card is-zone rd-bk">
     <p className="rd-get-kicker">{short} 시험 대비</p>
     <h2 className="rd-get-title">우리 학교 유형 문제집</h2>
     <p className="rd-bk-desc">{short}가 최근 4년 동안 낸 문제를 단원·유형별로 묶었습니다. 빠른 정답과 해설이 들어 있습니다.</p>
+    {startEmpty && <p className="rd-bk-pick">이번 시험 범위 단원을 골라 주세요.</p>}
     <fieldset className="rd-fmt" disabled={!!wait}>
       <legend className="sr-only">단원 고르기</legend>
       {shown.map(u => <label key={u.unit} className={`rd-fmt-opt ${picked.includes(u.unit) ? 'is-on' : ''}`}>
@@ -85,7 +104,7 @@ export default function BookletCard({ examId, school, grade, examUnits, brief = 
         <b>{u.n}문항</b>
       </label>)}
     </fieldset>
-    {shown.length < units.length && <button type="button" className="rd-bk-more" disabled={!!wait} onClick={() => setShowAll(true)}>다른 단원도 고르기 ({units.length - shown.length}개)</button>}
+    {!startEmpty && shown.length < units.length && <button type="button" className="rd-bk-more" disabled={!!wait} onClick={() => setShowAll(true)}>다른 단원도 고르기 ({units.length - shown.length}개)</button>}
     <p className="rd-bk-sum"><span>{total}문항 × {BOOKLET_PRICE_PER_QUESTION}원</span><b>{(total * BOOKLET_PRICE_PER_QUESTION).toLocaleString()}원</b></p>
     {notice && <p role="alert" className="rd-op-error">{notice}</p>}
     {wait ? <BookletProgress wait={wait} noun="문제집을" />

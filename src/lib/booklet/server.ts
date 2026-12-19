@@ -2,11 +2,11 @@ import 'server-only';
 import crypto from 'crypto';
 import { createAdminClient } from '@/utils/supabase/server-admin';
 import { SUBJECT_UNITS } from '@/lib/curriculum';
-import { BOOKLET_MIN_QUESTIONS, BOOKLET_PRICE_PER_QUESTION, BOOKLET_YEARS, SIMILAR_MIN_QUESTIONS, SIMILAR_MIN_SCORE } from './config';
+import { BOOKLET_MIN_QUESTIONS, BOOKLET_PRICE_PER_QUESTION, BOOKLET_SUBJECTS, BOOKLET_YEARS, bookletSubjectOf, SIMILAR_MIN_QUESTIONS, SIMILAR_MIN_SCORE } from './config';
 import { buildSourceDbId } from '@/lib/examKey';
 
 export type BookletUnit = { unit: string; n: number; low: number; high: number };
-type Row = { id: string; unit: string | null; difficulty: string | null };
+type Row = { id: string; unit: string | null; difficulty: string | null; subject?: string | null };
 
 // 단원 순서 = 교육과정 순서(과목 이름이 바뀌어도 단원 이름은 같다 — 단원 이름으로만 묶는다).
 const UNIT_ORDER = [...new Set(Object.values(SUBJECT_UNITS).flat())];
@@ -14,23 +14,33 @@ const rank = (unit: string) => { const i = UNIT_ORDER.indexOf(unit); return i < 
 const fromYear = () => new Date(Date.now() + 9 * 3600_000).getUTCFullYear() - (BOOKLET_YEARS - 1);
 export const bookletGrade = (grade: unknown) => { const g = String(grade ?? '').replace(/[^1-3]/g, ''); return g ? `고${g[0]}` : null; };
 
-async function schoolRows(school: string, grade: string): Promise<Row[]> {
+// by.grade: 그 학년만(시험지 상세 카드) / by.subject: 학년을 가리지 않고 그 과목만(/booklet — 자사고처럼 진도가 학년과 안 맞는 학교가 있다) / 둘 다 없으면 전부.
+type By = { grade?: string | null; subject?: string | null };
+async function schoolRows(school: string, by: By): Promise<Row[]> {
     const sb = createAdminClient(); const rows: Row[] = [];
     const years = Array.from({ length: BOOKLET_YEARS }, (_, i) => String(fromYear() + i));
     for (let from = 0; ; from += 1000) {
-        const { data, error } = await sb.from('questions').select('id,unit,difficulty').eq('school', school).eq('grade', grade)
-            .eq('work_status', 'sorted').in('year', years).order('id').range(from, from + 999);
+        let query = sb.from('questions').select('id,unit,difficulty,subject').eq('school', school);
+        if (by.grade) query = query.eq('grade', by.grade);
+        const { data, error } = await query.eq('work_status', 'sorted').in('year', years).order('id').range(from, from + 999);
         if (error) throw new Error('문항을 불러오지 못했습니다.');
         rows.push(...(data || []));
         if (!data || data.length < 1000) break;
     }
-    return rows.filter(r => r.unit && /^[1-9]$/.test(String(r.difficulty ?? '')));
+    return rows.filter(r => r.unit && /^[1-9]$/.test(String(r.difficulty ?? '')) && (!by.subject || bookletSubjectOf(r.unit, r.subject) === by.subject));
+}
+
+/** 그 학교가 최근 4개년에 낸 문항 수를 과목별로(전 학년). 문제집을 만들 수 있는 과목만. */
+export async function bookletSubjects(school: string): Promise<{ label: string; old: string; n: number }[]> {
+    const n = new Map<string, number>();
+    for (const r of await schoolRows(school, {})) { const k = bookletSubjectOf(r.unit, r.subject); if (k) n.set(k, (n.get(k) || 0) + 1); }
+    return BOOKLET_SUBJECTS.map(x => ({ label: x.label, old: x.old, n: n.get(x.label) || 0 })).filter(x => x.n >= BOOKLET_MIN_QUESTIONS);
 }
 
 /** 그 학교·학년의 최근 4개년 문항을 단원별로 센다(교육과정 순서). */
-export async function bookletUnits(school: string, grade: string): Promise<BookletUnit[]> {
+export async function bookletUnits(school: string, by: By): Promise<BookletUnit[]> {
     const map = new Map<string, BookletUnit>();
-    for (const r of await schoolRows(school, grade)) {
+    for (const r of await schoolRows(school, by)) {
         const u = map.get(r.unit!) || { unit: r.unit!, n: 0, low: 0, high: 0 };
         u.n++; if (Number(r.difficulty) <= 5) u.low++; else u.high++;
         map.set(r.unit!, u);
@@ -67,13 +77,15 @@ async function stateOf(job: any): Promise<BookletState> {
 }
 
 /** 고른 단원으로 문제집 굽기를 맡긴다. 같은 구성이 이미 있으면 그 작업을 돌려준다(두 번 굽지 않는다). */
-export async function requestBooklet(userId: string, school: string, grade: string, units: string[]): Promise<BookletState> {
-    const all = await schoolRows(school, grade);
+// [12/19 대표] subject 를 주면 학년 없이 그 과목 문항만(전 학년) 묶는다. 작업의 grade 칸에는 과목 이름을 적는다(일꾼이 표지·책 이름에 그대로 쓴다).
+export async function requestBooklet(userId: string, school: string, grade: string | null, units: string[], subject?: string): Promise<BookletState> {
+    if (!grade && !BOOKLET_SUBJECTS.some(x => x.label === subject)) throw new BookletError('과목을 골라 주세요.', 400);
+    const all = await schoolRows(school, grade ? { grade } : { subject });
     const picked = [...new Set(units)].filter(u => all.some(r => r.unit === u)).sort((a, b) => rank(a) - rank(b));
     const ids = all.filter(r => picked.includes(r.unit!)).map(r => r.id).sort();
     if (!picked.length || ids.length < BOOKLET_MIN_QUESTIONS) throw new BookletError(`${BOOKLET_MIN_QUESTIONS}문항(${(BOOKLET_MIN_QUESTIONS * BOOKLET_PRICE_PER_QUESTION).toLocaleString()}원) 이상이 되도록 단원을 더 골라 주세요.`, 400);
-    const set_hash = crypto.createHash('sha256').update(['booklet', school, grade, picked.join(','), ids.join(',')].join('|')).digest('hex');
-    return enqueue(userId, set_hash, { kind: 'booklet', school, grade, units: picked, question_ids: ids });
+    const set_hash = crypto.createHash('sha256').update(['booklet', school, grade || subject, picked.join(','), ids.join(',')].join('|')).digest('hex');
+    return enqueue(userId, set_hash, { kind: 'booklet', school, grade: grade || subject, units: picked, question_ids: ids });
 }
 
 /** 같은 구성(set_hash)이 있으면 그 작업을, 없으면 새 작업을 줄에 세우고 상태를 돌려준다. */

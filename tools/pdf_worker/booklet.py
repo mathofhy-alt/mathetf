@@ -298,8 +298,9 @@ class Flow:
 
 
 def build(job, book, workdir):
-    school = job['school']; short = short_name(school); g = (job.get('grade') or '').replace('고', '')
-    grade = f'{g}학년' if g else ''
+    school = job['school']; short = short_name(school); g = job.get('grade') or ''
+    # [12/19] 과목으로 만든 문제집(/booklet)은 grade 칸에 과목 이름이 온다 — 그대로 표지·책 이름에 쓴다
+    grade = f'{g[1:]}학년' if re.fullmatch(r'고[1-3]', g) else g
     rel = lambda p: os.path.relpath(p, workdir).replace('\\', '/')
     sim = job.get('kind') == 'similar'; P0 = 2 if sim else 3; ex_name = f"{short} {job.get('_exam', '')}".strip()          # 비슷한 기출문제는 차례·단원 표지가 없다
     esc = H.escape
@@ -579,7 +580,7 @@ def register(job, pdf, cover, sample_png, info):
         got = http('POST', '/rest/v1/store_books?on_conflict=slug', row, {**JSONH, 'Prefer': 'return=representation,resolution=merge-duplicates'})
         return got[0]['id'], row['slug']
     row = dict(slug='booklet-' + jid.replace('-', '')[:16], series=SERIES, title=f'{info["short"]} {info["grade"]} 유형 문제집 · {ulist}',
-               subtitle=f'{info["years"]} {info["short"]} 기출 {n}문항을 유형별로 — 빠른 정답·해설 포함', grade=job.get('grade'), subject=None,
+               subtitle=f'{info["years"]} {info["short"]} 기출 {n}문항을 유형별로 — 빠른 정답·해설 포함', grade=job.get('grade') if re.fullmatch(r'고[1-3]', job.get('grade') or '') else None, subject=None,
                description=(f'{info["school"]} {info["grade"]} 시험에 {info["years"]}년 동안 실제로 나온 문제 {n}문항을 단원별·유형별로 다시 묶은 문제집입니다.\n'
                             f'난이도 5 이하 {info["low"]}문항은 유형 이름을 붙여 「유형 익히기」에, 난이도 6 이상 {info["high"]}문항은 「연습문제」에 실었습니다. '
                             '빠른 정답과 문제별 해설은 책 맨 뒤에 모았습니다.'),

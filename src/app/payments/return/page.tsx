@@ -92,7 +92,7 @@ export default function PaymentReturn() {
                     <button type="button" className="rd-modal-x" aria-label="닫기" onClick={() => setOffer(null)}><X size={20} /></button>
                 </div>
                 <div className="rd-modal-body">
-                    <BookletCard examId={offer.id} school={offer.school} grade={offer.grade} examUnits={offer.units} brief />
+                    <BookletCard examId={offer.id} school={offer.school} grade={offer.grade} examUnits={offer.units} brief where="paid" />
                 </div>
                 <div className="rd-modal-actions">
                     <Link href="/mypage" className="rd-btn rd-btn-gray rd-btn-block">괜찮아요 · 구매한 자료 받으러 가기</Link>

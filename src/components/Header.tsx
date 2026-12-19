@@ -3,6 +3,7 @@
 import PdfLimitModal from '@/components/PdfLimitModal';
 import { paywallOn } from '@/lib/qbPassConfig';
 import { STORAGE_HREF, openStorageHere } from '@/lib/storageLink';
+import { bookletEnabled } from '@/lib/booklet/config';
 import { storeEnabled } from '@/lib/store/config';
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -138,7 +139,11 @@ export default function Header({ user: propUser, purchasedPoints: propPurchased,
     type NavChild = { href: string; label: string; badge?: string; desc?: string };
     type NavItem = { href: string; label: string; badge?: string; children?: NavChild[] };
     const navItems: NavItem[] = [
-        { href: '/', label: '내신기출' },
+        // [12/19 대표] 학생용 유형 문제집을 내신기출 아래에(시험지 만들기 아래 세 개와 같은 모양).
+        bookletEnabled() || isAdmin ? { href: '/', label: '내신기출', children: [
+            { href: '/', label: '내신기출', desc: '학교별 기출 시험지 찾기' },
+            { href: '/booklet', label: '우리 학교 유형 문제집', desc: '우리 학교 4년 기출을 단원·유형별 PDF로' },
+        ] } : { href: '/', label: '내신기출' },
         ...(storeEnabled() || isAdmin ? [{ href: '/store', label: '서점' }] : []),
         {
             // [2026-09-08] '시험지 출제' 자식을 뺐다 — 부모와 같은 /question-bank 라 한 화면에

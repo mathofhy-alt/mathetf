@@ -1,3 +1,4 @@
+import { bookletEnabled, BOOKLET_MIN_QUESTIONS } from '@/lib/booklet/config';
 import {readAllPages} from '@/lib/questions/catalog';
 import { createAdminClient } from '@/utils/supabase/server-admin';
 import Link from 'next/link';
@@ -492,6 +493,8 @@ export default async function SchoolPage({ params }: Props) {
                     <div className="rd-s-actions">
                         <a href="#list" className="rd-btn rd-btn-primary">시험지 보기</a>
                         <Link href={qbHref} className="rd-btn rd-btn-gray">이 학교 기출로 시험지 만들기</Link>
+                        {/* [12/19 대표] 학생용 유형 문제집 — 학교 단위 상품이라 학교 페이지에서도 바로 간다 */}
+                        {bookletEnabled() && totalQuestionCount >= BOOKLET_MIN_QUESTIONS && /고등학교$/.test(schoolName) && <Link href={`/booklet#${encodeURIComponent(schoolName)}`} className="rd-btn rd-btn-gray">우리 학교 유형 문제집</Link>}
                     </div>
                 </section>
 
