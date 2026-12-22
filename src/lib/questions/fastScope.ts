@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { gzipSync, gunzipSync } from 'zlib';
 import { unstable_cache } from 'next/cache';
 import { createAdminClient } from '@/utils/supabase/server-admin';
 import { isPersonalDbFree } from '@/lib/config';
@@ -35,8 +36,18 @@ function memo<T>(key: string, ttlMs: number, make: () => Promise<T>): Promise<T>
     return value;
 }
 
-const freeCatalogCache = unstable_cache(async () => availableCatalog(), ['qb-catalog-v1'], { revalidate: 300, tags: ['qb-catalog'] });
-const cachedFreeCatalog = () => memo('catalog', 300_000, freeCatalogCache);
+// [12/23] 자료 목록은 압축해서 캐시에 넣는다. Next 데이터 캐시는 한 칸이 2MB(글자 수)를 넘으면 조용히 저장을 건너뛰는데,
+//   목록(6,946행)은 JSON 으로 약 192만 글자이고 캐시가 한 번 더 따옴표를 풀어 적으면 그 한도를 넘는다 → 인스턴스가 새로 뜰 때마다 표를 다시 읽고 있었다.
+//   gzip + base64 로 약 47만 글자(따옴표 없음)라 자료가 3만 행쯤 될 때까지 여유가 있다. 내용은 같다(JSON 왕복은 전에도 캐시가 하던 것).
+//   캐시는 기한(5분)이 지난 칸도 일단 그대로 돌려주고 뒤에서 새로 읽는다 — 밤새 요청이 없다가 온 첫 요청이 등록 배치 이전 목록을 받을 수 있다.
+//   그래서 만든 시각을 같이 넣어 두고, 5분이 넘은 칸이면 쓰지 않고 표를 바로 읽는다(칸은 Next 가 뒤에서 새로 채운다).
+const freeCatalogPacked = unstable_cache(async () => `${Date.now()}:${gzipSync(JSON.stringify(await availableCatalog())).toString('base64')}`, ['qb-catalog-v3'], { revalidate: 300, tags: ['qb-catalog'] });
+const cachedFreeCatalog = () => memo('catalog', 300_000, async () => {
+    const packed = await freeCatalogPacked();
+    const cut = packed.indexOf(':');
+    if (Date.now() - Number(packed.slice(0, cut)) > 300_000) return availableCatalog();
+    return JSON.parse(gunzipSync(Buffer.from(packed.slice(cut + 1), 'base64')).toString('utf8')) as CatalogDb[];
+});
 /** [12/22] 자료 목록 API 용 — 무료 모드에서는 검색과 같은 5분 기억본을 쓴다(전에는 진입마다 6,946행을 새로 읽었다). 유료 모드는 사람마다 달라 그대로 읽는다. */
 export const sharedCatalog = () => isPersonalDbFree() ? cachedFreeCatalog() : availableCatalog();
 
