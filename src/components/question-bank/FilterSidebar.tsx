@@ -504,7 +504,7 @@ export default function FilterSidebar({ selectedDbIds, purchasedDbs, onFilterCha
                                                                             onChange={() => toggleSelection(selectedConcepts, concept, setSelectedConcepts)}
                                                                         />
                                                                         <span className={`text-[12px] md:text-[11px] ${selectedConcepts.includes(concept) ? 'text-[#1B7E7A] font-medium' : 'text-slate-500'}`}>
-                                                                            #{concept}
+                                                                            #{concept.replace(/^#+/, '')}
                                                                         </span>
                                                                     </label>
                                                                 ))}

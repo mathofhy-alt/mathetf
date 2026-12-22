@@ -287,6 +287,14 @@ export default function QuestionBankPage() {
 
     /** 회차 하나를 통째로 장바구니에 담는다. ?src= 진입과 '이어서 만들기' 카드가 같이 쓴다. */
     // variant='similar1' (10/6): 무료PDF 팝업 '유사문제 풀기' 버튼 — 각 문항을 유사 1순위로 바꾼 시험지로 채운다.
+    /** [12/22] 통째로 담을 때 쓸 문항 한도 — 한도를 넘는데 이용권 정보가 아직 안 왔으면 한 번 확인한다(이용권 회원의 문항이 무료 한도로 잘리지 않게). */
+    const cartCapFor = async (n: number): Promise<number> => {
+        let cap = maxCartRef.current;
+        if (n > cap && !passKnownRef.current) {
+            try { const p = await fetch('/api/qb-pass', { cache: 'no-store' }).then(r => r.json()); if (p?.loggedIn && (p.passUntil || p.admin)) cap = QB_LIMITS.pass.questions; } catch { /* 못 받으면 지금 한도대로 */ }
+        }
+        return cap;
+    };
     const fillFromSrc = async (src: string, logTitle: string, variant?: 'similar1') => {
         const { result: r } = await requestByIds(variant ? { src, variant } : { src });   // [12/22] by-ids 호출을 한 함수로(loadByIds.ts)
         const data = (r?.data || []) as any[];
@@ -296,12 +304,13 @@ export default function QuestionBankPage() {
             setAnswerSource(src);
             setExamTitle(answerExamTitle(src, data[0]));
         }
-        setCart(data.slice(0, MAX_CART_SIZE));
+        const cap = await cartCapFor(data.length);
+        setCart(data.slice(0, cap));
         setViewMode('review');
         setShowMobileSidebar(false);
         logQb('qb_cart_add', logTitle.replace('{n}', String(data.length)));
-        if (data.length > MAX_CART_SIZE) {
-            showToast(`한 시험지 최대 ${MAX_CART_SIZE}문제라 ${MAX_CART_SIZE}개만 담았습니다.`, 'info');
+        if (data.length > cap) {
+            showToast(`한 시험지 최대 ${cap}문제라 ${cap}개만 담았습니다.`, 'info');
         } else if (variant && r?.missing > 0) {
             showToast(`${r.missing}문항은 비슷한 문항이 없어 빠졌습니다.`, 'info');
         }
@@ -899,14 +908,19 @@ export default function QuestionBankPage() {
     const [similarBase, setSimilarBase] = useState<any | null>(null);
     const buildSimilarExam = async (base: any, exclude: string[]) => {
         setSimilarBase(null);
-        const baseIds: string[] = (base?.details?.question_ids || []).map((q: any) => typeof q === 'string' ? q : q?.id).filter(Boolean);
+        const pickIds = (list: any): string[] => (Array.isArray(list) ? list : []).map((q: any) => typeof q === 'string' ? q : q?.id).filter(Boolean);
+        let baseIds: string[] = pickIds(base?.details?.question_ids);
+        // [12/22] 보관함 검색으로 찾은 시험지는 목록에 문항 기록이 없다 — 누른 시험지 한 줄만 읽어 온다.
+        if (!baseIds.length && base?.id) {
+            try { const d = await fetch(`/api/storage/items?questionIdsOf=${encodeURIComponent(base.id)}`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null); baseIds = pickIds(d?.question_ids); } catch { /* 아래 안내로 */ }
+        }
         if (!baseIds.length) { showToast('이 시험지에는 문항 기록이 없어 비슷한 문제를 찾을 수 없습니다.', 'info'); return; }
         if (cart.length && !window.confirm(`지금 담아 둔 ${cart.length}문항을 비우고 새 시험지를 만들까요?`)) return;
         showToast('비슷한 문제를 찾는 중…', 'info');
         const r = await requestByIds({ variant: 'similar1', base: baseIds, exclude }).then(x => x.result).catch(() => null);
         const data = (r?.data || []) as any[];
         if (!data.length) { showToast(r?.error || '비슷한 문제를 찾지 못했습니다.', 'error'); return; }
-        setCart(data.slice(0, MAX_CART_SIZE));
+        setCart(data.slice(0, maxCartRef.current));
         setExamTitle(`${base.name || '시험지'} 비슷한 문제`);
         setViewMode('review');
         setShowStorageModal(false);
@@ -1373,8 +1387,7 @@ export default function QuestionBankPage() {
        else if(d.cart){const wantIds:string[]=d.data.map((q:any)=>q.id);const detail=(await requestByIds({ids:wantIds})).result;
         const rows=inIdOrder(wantIds,detail.data);if(!rows.length)throw Error('문항을 불러오지 못했습니다.');
         // [12/22] 한도를 넘는 구성인데 이용권 정보가 아직 안 왔으면 한 번 확인하고 자른다 — 이용권 회원의 문항이 무료 한도로 잘리지 않게
-        let cap=maxCartRef.current;
-        if(rows.length>cap&&!passKnownRef.current){try{const p=await fetch('/api/qb-pass',{cache:'no-store'}).then(r=>r.json());if(p?.loggedIn&&(p.passUntil||p.admin))cap=QB_LIMITS.pass.questions;}catch{/* 못 받으면 지금 한도대로 */}}
+        const cap=await cartCapFor(rows.length);
         setCart(rows.slice(0,cap));setExamTitle(String(d.label).slice(0,100));setViewMode('review');if(d.notice)showToast(d.notice,'info');logQb('qb_cart_add',`blueprint:${rows.length}`);}
        else{await fetchQuestions(d.dbIds,d.filters,1);}
       }).catch(e=>{setEntryFailure(true);setSelectedDbIds([]);setQuestions([]);setTotalQuestions(0);setHasSearched(true);setEntryLabel((e as Error).message);showToast((e as Error).message,'error');});

@@ -11,6 +11,17 @@ export async function GET(req: NextRequest) {
     const type = searchParams.get('type'); // e.g. personal_db
     const search = searchParams.get('search'); // name filter
 
+    // [12/22] 시험지 한 장의 문항 id 목록만 — 보관함 검색 결과에서 「비슷한 문제로」를 누를 때(검색 응답에는 문항 기록을 싣지 않는다)
+    const questionIdsOf = searchParams.get('questionIdsOf');
+    if (questionIdsOf) {
+        const { data: one, error: oneError } = await supabase
+            .from('user_items')
+            .select('id, question_ids:details->question_ids')
+            .eq('user_id', user.id).eq('type', 'saved_exam').eq('id', questionIdsOf).maybeSingle();
+        if (oneError) return NextResponse.json({ error: oneError.message }, { status: 500 });
+        return NextResponse.json({ question_ids: Array.isArray((one as any)?.question_ids) ? (one as any).question_ids : [] });
+    }
+
     let query = supabase
         .from('user_items')
         .select('id, name, type, reference_id, folder_id, created_at')
