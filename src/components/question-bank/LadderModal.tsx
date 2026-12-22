@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Loader2, RefreshCw } from 'lucide-react';
 import QuestionRenderer from '@/components/QuestionRenderer';
 
@@ -26,9 +26,18 @@ export default function LadderModal({ target, cartIds, onClose, onAdd }: {
     const [steps, setSteps] = useState<Step[] | null>(null);
     const [error, setError] = useState('');
     const [detail, setDetail] = useState<Map<string, any>>(new Map());
+    // [12/22] 「단계별 문항 수」를 바꿀 때마다 사다리·문항 내용을 처음부터 다시 받던 것을 줄인다.
+    //   - 한 번 받은 개수(1·2·3)의 결과는 창이 열려 있는 동안 기억해, 되돌아오면 요청 없이 서버가 준 처음 상태로 보여 준다(전에도 다시 받으면 처음 상태였다).
+    //   - 문항 내용(by-ids)은 아직 없는 문항만 받는다(개수를 바꿔도 대부분 같은 문항이다).
+    const memo = useRef<{ targetId: string; byStep: Map<number, Step[]>; detail: Map<string, any> }>({ targetId: '', byStep: new Map(), detail: new Map() });
 
     useEffect(() => {
         let alive = true;
+        if (memo.current.targetId !== target.id) memo.current = { targetId: target.id, byStep: new Map(), detail: new Map() };
+        const m = memo.current;
+        const hit = m.byStep.get(perStep);
+        // [12/22] 기억본으로 돌아올 때 문항 내용도 같이 넣는다 — 늦게 끝난 요청(다른 개수로 옮긴 뒤 도착)은 m.detail 에만 쌓여 화면 상태에 없기 때문
+        if (hit) { setError(''); setDetail(m.detail); setSteps(hit); return; }
         setSteps(null); setError('');
         (async () => {
             try {
@@ -41,10 +50,17 @@ export default function LadderModal({ target, cartIds, onClose, onAdd }: {
                 const got: Step[] = j.steps || [];
                 if (got.length <= 1) throw new Error(j.reason || '이 문항은 아래 단계 문항을 찾지 못했습니다.');
                 // 고른 문항 + 교체 후보의 내용(그림 포함)을 한 번에
-                const ids = Array.from(new Set(got.flatMap(s => [...s.picks, ...s.alternates].map(x => x.id)).filter(x => x !== target.id)));
-                const d = await fetch('/api/questions/by-ids', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) }).then(x => x.json());
+                const ids = Array.from(new Set(got.flatMap(s => [...s.picks, ...s.alternates].map(x => x.id)).filter(x => x !== target.id && !m.detail.has(x))));
+                const d = ids.length === 0 ? { data: [] }
+                    : await fetch('/api/questions/by-ids', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) }).then(x => x.json());
+                const next = new Map(m.detail);
+                next.set(target.id, target);
+                for (const q of (d?.data || []) as any[]) next.set(q.id, q);
+                m.detail = next;
+                // 내용을 받아 온 응답일 때만 기억한다(by-ids 가 실패해 빈 채로 온 결과를 굳히지 않게)
+                if (ids.length === 0 || Array.isArray(d?.data)) m.byStep.set(perStep, got);
                 if (!alive) return;
-                setDetail(new Map([[target.id, target], ...((d?.data || []) as any[]).map(q => [q.id, q] as [string, any])]));
+                setDetail(next);
                 setSteps(got);
             } catch (e: any) { if (alive) setError(e?.message || '사다리를 만들지 못했습니다.'); }
         })();

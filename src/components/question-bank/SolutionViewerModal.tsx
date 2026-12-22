@@ -12,6 +12,10 @@ interface SolutionViewerModalProps {
     onReport?: () => void;
 }
 
+// [12/22] 해설 그림 짧은 기억(문항 id → 받은 시각·그림). 화면을 새로 열면 비워진다.
+const RECENT_MS = 5 * 60 * 1000, RECENT_MAX = 40;
+const recent = new Map<string, { at: number; images: any[] }>();
+
 export default function SolutionViewerModal({ onClose, question, onReport }: SolutionViewerModalProps) {
     // [2026-10-02] 해설 캡쳐는 로그인한 사람에게만 내려온다(lib/questions/imageAccess).
     // 비로그인 때 담아 둔 문항은 해설 없이 보관돼 있을 수 있으니, 열 때마다 이 문항 이미지를 새로 받는다.
@@ -19,10 +23,22 @@ export default function SolutionViewerModal({ onClose, question, onReport }: Sol
     useEffect(() => {
         if (!question?.id) return;
         let alive = true;
+        // [12/22] 방금(5분 안) 서버에서 받은 해설 그림이 있으면 다시 요청하지 않는다 — 같은 문항 해설을 닫았다 다시 열 때마다 왕복하던 것.
+        //   카드에 실려 온 그림(question.question_images)은 쓰지 않고, 처음 열 때는 지금처럼 서버에 묻는다(해설 권한은 서버가 판단).
+        const hit = recent.get(question.id);
+        if (hit && Date.now() - hit.at < RECENT_MS) { setImages(hit.images); return; }
         setImages(null);
         fetch('/api/questions/images', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [question.id] }) })
             .then(r => r.json())
-            .then(j => { if (alive) setImages(j?.success ? (j.images?.[question.id] || []) : (question.question_images || [])); })
+            .then(j => {
+                const got: any[] | null = j?.success ? (j.images?.[question.id] || []) : null;
+                // 해설 캡쳐가 들어 있는 성공 응답만 기억한다 — 「해설 없음」은 이용권을 방금 산 회원이 다시 열 때 새로 받아야 한다
+                if (got && got.some(i => /^(MANUAL|AUTO)_S_/.test(String(i?.original_bin_id || '')))) {
+                    recent.set(question.id, { at: Date.now(), images: got });
+                    if (recent.size > RECENT_MAX) recent.delete(recent.keys().next().value as string);
+                }
+                if (alive) setImages(got ?? (question.question_images || []));
+            })
             .catch(() => { if (alive) setImages(question.question_images || []); });
         return () => { alive = false; };
     }, [question]);

@@ -1,7 +1,9 @@
 
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createClient } from '@/utils/supabase/client';
+import { cachedExamTree, markStorageChanged, rememberExamTree } from './folderTreeCache';
 import { FolderPlus, X, Check, Loader2 } from 'lucide-react';
 import FolderTree from './FolderTree';
 import InputModal from '../common/InputModal';
@@ -21,8 +23,40 @@ export default function SaveLocationModal({ onClose, onConfirm, title, isSaving 
     const [error,setError]=useState('');
     const [isInputModalOpen, setIsInputModalOpen] = useState(false);
 
-    const loadFolders=async()=>{setLoading(true);setError('');try{const res=await fetch('/api/storage/folders?mode=all&folderType=exam');if(!res.ok)throw Error();const data=await res.json();setFolders(data.folders||[]);}catch{setError('폴더 목록을 불러오지 못했습니다. 다시 불러오거나 기본 보관함에 저장하세요.');}finally{setLoading(false);}};
-    useEffect(()=>{void loadFolders();},[]);
+    // [12/22] 전에는 창을 열 때마다 스피너를 보이며 폴더 나무(+쓰지도 않는 맨 바깥 시험지 목록)를 새로 받았다.
+    //   이 탭에서 이미 받은 나무가 있으면 그것부터 그리고, 뒤에서 조용히 나무만(treeOnly) 한 번 갱신한다 — 지워진 폴더가 남아 있으면 저장이 실패하므로 갱신은 꼭 한다.
+    const uidRef = useRef<string | null>(null);
+    const editSeq = useRef(0);   // 이 창에서 폴더를 만든 횟수 — 그 전에 출발한 갱신 응답이 새 폴더를 지우지 않게 한다
+    const loadedRef = useRef(false);   // [12/22 검토 반영] 나무 전체를 한 번이라도 받았나 — 받기 전의 한 줄짜리 목록을 「나무」로 기억하지 않게 한다
+    const loadFolders=async(quiet=false)=>{
+        if(!quiet){setLoading(true);setError('');}
+        const seq=editSeq.current;
+        try{
+            const res=await fetch('/api/storage/folders?mode=all&folderType=exam&treeOnly=1');if(!res.ok)throw Error();
+            const data=await res.json();
+            // [12/22 검토 반영] 받는 도중에 이 창에서 폴더를 만들었으면 이 응답은 버리되 다시 받는다 — 버리기만 하면 기억한 나무가 없는 첫 저장에서 방금 만든 폴더 하나만 남았다
+            if(seq!==editSeq.current){await loadFolders(quiet);return;}
+            const list:FolderType[]=data.folders||[];
+            loadedRef.current=true;
+            setFolders(list);rememberExamTree(uidRef.current,list);
+            setCurrentFolderId(c=>c&&!list.some(f=>f.id===c)?null:c);   // 고른 폴더가 그사이 지워졌으면 맨 바깥으로
+        }catch{if(!quiet)setError('폴더 목록을 불러오지 못했습니다. 다시 불러오거나 기본 보관함에 저장하세요.');}
+        finally{setLoading(false);}
+    };
+    useEffect(()=>{
+        let alive=true;
+        void (async()=>{
+            let uid:string|null=null;
+            try{uid=(await createClient().auth.getSession()).data.session?.user.id??null;}catch{}
+            if(!alive)return;
+            uidRef.current=uid;
+            const hit=cachedExamTree(uid);
+            if(hit){loadedRef.current=true;setFolders(hit);setLoading(false);}
+            await loadFolders(!!hit);
+        })();
+        return()=>{alive=false;};
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    },[]);
 
     const handleCreateFolder = () => {
         setIsInputModalOpen(true);
@@ -42,11 +76,13 @@ export default function SaveLocationModal({ onClose, onConfirm, title, isSaving 
             });
 
             if (!res.ok) throw new Error('폴더 생성 실패');
-            if (res.ok) {
-                // Refresh list
-                const data = await fetch('/api/storage/folders?mode=all&folderType=exam').then(r => r.json());
-                if (data.folders) setFolders(data.folders);
-            }
+            // [12/22] 만든 폴더는 서버가 돌려준 줄을 목록에 바로 붙인다 — 전에는 폴더 하나 만들 때마다 나무 전체를 다시 받았다(탐색기의 폴더 만들기와 같은 방식)
+            const created = (await res.json().catch(() => null))?.data as FolderType | undefined;
+            markStorageChanged();
+            if (created?.id) {
+                editSeq.current++;
+                setFolders(p => { const next = p.some(f => f.id === created.id) ? p : [...p, created]; if (loadedRef.current) rememberExamTree(uidRef.current, next); return next; });
+            } else await loadFolders(true);
         } catch (e) {
             setError('폴더를 만들지 못했습니다. 잠시 후 다시 시도해주세요.');
         }

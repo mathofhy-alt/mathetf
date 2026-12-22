@@ -1,6 +1,6 @@
 import { passUnlimited } from '@/lib/qbPass';
 import { questionPreview } from '@/lib/bundlePolicy';
-import { createClient } from '@/utils/supabase/server';
+import { requestUser } from '@/lib/requireMember';
 
 /**
  * 문항 이미지를 화면에 보낼 때의 공통 규칙 (2026-10-02).
@@ -28,8 +28,9 @@ export function trimQuestionImages<T extends ImageRow>(rows: T[], withSolutions:
 /** 일반 이미지 API의 해설 권한. 로그인만으로 해설을 허용하지 않는다. */
 export async function canSeeSolutions(): Promise<boolean> {
     try {
-        const { data, error } = await createClient().auth.getUser();
-        return !error && !!data?.user && await passUnlimited(data.user);   // [12/5] passStatus(...).unlimited 와 같은 값(가벼운 계산)
+        // [12/22] 로그인 확인은 이 요청에서 이미 한 것(memberOnly)을 같이 쓴다 — 인증 서버를 한 번 덜 다녀온다. 판정은 같다(오류·비로그인 = false)
+        const user = await requestUser();
+        return !!user && await passUnlimited(user);   // [12/5] passStatus(...).unlimited 와 같은 값(가벼운 계산)
     } catch {
         return false;
     }

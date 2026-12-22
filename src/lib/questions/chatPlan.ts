@@ -205,11 +205,34 @@ async function callModel(system: string, history: ChatTurn[]): Promise<{ text: s
 }
 
 export let lastUsage: PlanUsage | null = null;   // 시험·기록용
+/**
+ * [12/22] 요청 한 건의 AI 호출 시간·횟수·토큰과 마감 시각 — 라우트가 만들어 넘기고 qb_chat_logs.plan._ms 에 남긴다.
+ *   전에는 「AI 칸」 하나(전체 − 준비 − 후보 조회)에 조건 해석·임베딩·보조 조회·읽고 거르기가 섞여 무엇이 느린지 가를 수 없었다.
+ *   모듈 전역(lastUsage·usageTotals)은 동시 요청에서 섞이므로 요청마다 따로 든다. 안 넘기면(평가 스크립트) 예전과 똑같이 돈다.
+ */
+export type ChatMeter = {
+    /** 이 시각을 넘기면 함수 제한(60초)에 걸린다 — 남은 시간이 모자라면 다시 묻기·읽고 거르기를 건너뛴다 */
+    deadlineAt?: number;
+    planMs: number; planCalls: number; embedMs: number;
+    judgeMs: number; judgeCalls: number; judgeFailed: number;
+    tokIn: number; tokCached: number; tokOut: number;
+    /** 시간이 모자라 건너뛴 단계 이름 */
+    skipped: string[];
+};
+export const newChatMeter = (deadlineAt?: number): ChatMeter => ({ deadlineAt, planMs: 0, planCalls: 0, embedMs: 0, judgeMs: 0, judgeCalls: 0, judgeFailed: 0, tokIn: 0, tokCached: 0, tokOut: 0, skipped: [] });
+/** 마감까지 남은 시간(ms). 마감이 없으면 무한 */
+export const timeLeft = (meter?: ChatMeter) => meter?.deadlineAt ? meter.deadlineAt - Date.now() : Infinity;
 /** 프로세스 안 누적 토큰(대량 시험의 비용 계산용) */
 export const usageTotals = { calls: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, embedTokens: 0 };
 
-export async function planFromChat(history: ChatTurn[], catalog: ConceptCatalog, maxCount: number, lastPlan: ChatPlan | null, types: TypeCatalog = {}, sheet = ''): Promise<ChatPlan> {
-    const { text, usage } = await callModel(systemPrompt(catalog, maxCount, lastPlan, types, sheet), history.slice(-8));
+export async function planFromChat(history: ChatTurn[], catalog: ConceptCatalog, maxCount: number, lastPlan: ChatPlan | null, types: TypeCatalog = {}, sheet = '', meter?: ChatMeter): Promise<ChatPlan> {
+    const tp = Date.now();
+    if (meter) meter.planCalls++;   // [12/22] 실패한 호출도 센다(시간 초과가 몇 번째 호출에서 났는지 보려고)
+    let called;
+    try { called = await callModel(systemPrompt(catalog, maxCount, lastPlan, types, sheet), history.slice(-8)); }
+    finally { if (meter) meter.planMs += Date.now() - tp; }
+    const { text, usage } = called;
+    if (meter) { meter.tokIn += usage.inputTokens; meter.tokCached += usage.cachedTokens; meter.tokOut += usage.outputTokens; }
     lastUsage = usage;
     usageTotals.calls++; usageTotals.inputTokens += usage.inputTokens; usageTotals.cachedTokens += usage.cachedTokens; usageTotals.outputTokens += usage.outputTokens;
     return sanitizePlan(JSON.parse(text || '{}') as ChatPlan, catalog, maxCount, types);

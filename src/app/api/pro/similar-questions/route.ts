@@ -43,6 +43,18 @@ export async function GET(req: NextRequest) {
         //   ③ 변형 회차 짝([id, 1, 'variant'], scripts/inject_variant_pairs.py)은 단원·임계값과 상관없이 맨 위
         //   basis=solution 을 고르면 풀이 유사도에 같은 유형 가산을 적용한다(화면의 '풀이 유사' 토글).
         const admin = createAdminClient();
+        // [12/22] log=1 = 「유사 창을 실제로 열었다」는 기록만 남기는 가벼운 갈래(로그인 확인 → 1행 기록 → 끝).
+        //   화면의 미리 받기(버튼에 올리기만 해도 나감)는 nolog=1 로 기록하지 않고, 창이 열릴 때 이 요청을 한 번 보낸다.
+        if (searchParams.get('log') === '1') {
+            const { data: who, error: whoError } = await supabase.auth.getUser();
+            if (whoError || !who?.user) return NextResponse.json({success:false,error:'로그인 후 유사 문항을 찾아볼 수 있습니다.'},{status:401});
+            await admin.from('similar_click_log').insert({ question_id: id }).then(() => null, () => null);
+            return NextResponse.json({ success: true, logged: true });
+        }
+        // [12/22] meta=1&img=1 = 카드 그림 정보도 이 응답에 같이(아래 images). 해설 캡쳐 권한 확인은 첫 조회와 동시에 돌게 미리 시작해 둔다(실패하면 false).
+        const metaOnly = searchParams.get('meta') === '1';
+        const wantImages = searchParams.get('img') === '1';
+        const solutionsAllowed: Promise<boolean> = !metaOnly || wantImages ? canSeeSolutions() : Promise.resolve(false);
         //   [10/14 재정렬] basis='rerank' = 후보 20개를 LLM(Haiku)이 발문·해설을 읽고 다시 줄 세운 결과(scripts/similar_rerank_*.py).
         //   개발 40사례 실측 상위5 적합 108→130/200. 있으면 그 순서를 맨 앞에 쓰고, 없으면 아래 합산 점수 그대로.
         //   유사 버튼 클릭은 similar_click_log 에 남겨 재정렬 우선순위로 쓴다(표가 아직 없으면 실패해도 무시).
@@ -58,7 +70,10 @@ export async function GET(req: NextRequest) {
         }
         // [12/4] 클릭 기록은 로그인 확인 뒤에 — 전에는 비로그인 요청도 기록돼 재정렬 우선순위를 부풀릴 수 있었다
         // [12/22] nolog=1(유사문항 자동추가) 은 버튼 클릭이 아니므로 남기지 않는다 — 문항 수만큼 기록돼 우선순위를 부풀렸다
-        if (searchParams.get('nolog') !== '1') await admin.from('similar_click_log').insert({ question_id: id }).then(() => null, () => null);
+        // [12/22] 기록은 여기서 시작만 하고 아래 후보 조회와 동시에 돌린다(전에는 이 1행을 다 쓴 뒤에야 조회를 시작했다).
+        //   응답 전에 반드시 기다린다(아래 await logDone) — 기다리지 않으면 버셀에서 응답 뒤 끊겨 기록이 유실된다.
+        const logDone: Promise<null> = searchParams.get('nolog') === '1' ? Promise.resolve(null)
+            : Promise.resolve(admin.from('similar_click_log').insert({ question_id: id }).then(() => null, () => null));
         const isAdmin = user.email === 'mathofhy@naver.com';
         let precomputed: any[] | null = null;
         // [12/4 대표] 쌍둥이 문항(같은 구조, 수치만 다름) / 확장 문항(같은 원리, 새 설정) 두 탭.
@@ -85,16 +100,25 @@ export async function GET(req: NextRequest) {
             for (const it of (Array.isArray(extRes.data?.items) ? extRes.data!.items : []) as any[]) {
                 if (Array.isArray(it) && typeof it[0] === 'string') extCls.set(it[0], { kind: String(it[1]), level: String(it[2]), change: String(it[3] || '') });
             }
-            const candIds = Array.from(new Set((combined ? [...rr, ...stmt, ...sol] : main).map(p => p[0])));
+            const allCandIds = Array.from(new Set((combined ? [...rr, ...stmt, ...sol] : main).map(p => p[0])));
+            // [12/22] 유사 창(split=1)이고 재정렬이 있으면 결과에 나갈 수 있는 것은 쌍둥이·확장 = 「재정렬 목록 + 변형 짝」뿐이다.
+            //   발문·풀이 목록에만 있는 후보(band 'other')는 아래 split 에서 전부 버려지므로 그 글(요청당 평균 58KB 중 약 2/3)을 읽지 않는다.
+            //   재정렬·변형 후보의 점수(5 이상·9)는 그 밖 후보(최대 약 3)보다 항상 높아 순서·중복 제거 결과가 같다. 유형 가산(question_types)도 그 밖 후보에만 붙으므로 읽지 않는다.
+            const narrowIds = searchParams.get('split') === '1' && rr.length > 0
+                ? Array.from(new Set([...rr.map(p => p[0]), ...variantIds])) : null;
             const SEL = 'id, school, grade, year, semester, subject, unit, question_number, key_concepts, difficulty, source_db_id, question_type, is_off_curriculum, plain_text, equation_scripts';
+            // 후보 id 목록 하나로 결과 목록을 만든다. 원본·후보 조회가 실패하면 null(= 실시간 검색으로).
+            const build = async (candIds: string[], withTypes: boolean): Promise<any[] | null> => {
             const [{ data: srcRow }, { data: rows, error: rowsError }, { data: typeRows }] = await Promise.all([
                 admin.from('questions').select('unit, difficulty, key_concepts, plain_text, equation_scripts').eq('id', id).maybeSingle(),
                 candIds.length ? admin.from('questions').select(SEL).in('id', candIds).eq('work_status', 'sorted')
                     : Promise.resolve({ data: [] as any[], error: null }),
-                candIds.length ? admin.from('question_types').select('question_id, unit, code').in('question_id', [id, ...candIds])
+                candIds.length && withTypes ? admin.from('question_types').select('question_id, unit, code').in('question_id', [id, ...candIds])
                     .then(({ data, error }) => ({ data: error ? [] : (data || []) }), () => ({ data: [] }))
-                    : Promise.resolve({ data: [] }),
+                    : Promise.resolve({ data: [] as any[] }),
+                logDone,   // [12/22] 클릭 기록을 이 조회들과 같이 기다린다
             ]);
+            let list: any[] | null = null;
             if (srcRow && !rowsError) {
                 const sig = (r: any) => `${String(r.plain_text || '').replace(/\s|[①②③④⑤]/g, '')}|${(Array.isArray(r.equation_scripts) ? r.equation_scripts.join(' ') : String(r.equation_scripts || '')).replace(/\s/g, '')}`;
                 const tagsOf = (r: any): Set<string> => {
@@ -135,16 +159,22 @@ export async function GET(req: NextRequest) {
                     scored.push({ r, score, shown, isVariant, band, ext });
                 }
                 scored.sort((a, b) => b.score - a.score);
-                const seen = new Set<string>(); precomputed = [];
+                const seen = new Set<string>(); list = [];
                 for (const x of scored) {
                     const k = sig(x.r); if (k.length > 1 && seen.has(k)) continue; seen.add(k);   // ② 후보끼리 같은 문제
                     const { plain_text, equation_scripts, ...pub } = x.r;   // 발문 텍스트는 응답에 싣지 않는다(스크래핑 우려)
-                    precomputed.push({ ...pub, similarity: x.shown, band: x.band, ...(x.isVariant ? { relation: 'variant' } : {}), ...(x.ext && x.band === 'ext' ? { ext: x.ext } : {}) });
+                    list.push({ ...pub, similarity: x.shown, band: x.band, ...(x.isVariant ? { relation: 'variant' } : {}), ...(x.ext && x.band === 'ext' ? { ext: x.ext } : {}) });
                 }
-                // 계산 뒤 단원이 바뀌는 등으로 저장된 목록이 전부 걸러졌으면 실시간 검색으로 넘긴다
-                if (precomputed.length === 0 && candIds.length > 0) precomputed = null;
             }
+            return list;
+            };
+            let built = await build(narrowIds ?? allCandIds, !narrowIds);
+            // 줄인 후보가 전부 걸러졌으면(드묾) 예전 후보 전체로 다시 계산한다 — 「실시간 검색으로 넘길지」 판정을 줄이기 전과 똑같이 하려고
+            if (narrowIds && built && built.length === 0 && allCandIds.length > narrowIds.length) built = await build(allCandIds, true);
+            // 계산 뒤 단원이 바뀌는 등으로 저장된 목록이 전부 걸러졌으면 실시간 검색으로 넘긴다
+            precomputed = built && built.length === 0 && allCandIds.length > 0 ? null : built;
         }
+        await logDone;   // [12/22] 미리 계산이 없는 갈래에서도 응답 전에 기록을 끝낸다
 
         // 예전 경로에서만 원본 임베딩을 읽는다(벡터 2개 ≈ 40KB 라 미리계산 경로에선 안 읽는다)
         const source = precomputed ? null : (await admin.from('questions').select('embedding, embedding_statement, unit').eq('id', id).single()).data;   // [10/8] 회원 권한 문항 읽기 봉쇄 — 서버 권한(임베딩은 응답에 안 나감)
@@ -289,10 +319,20 @@ export async function GET(req: NextRequest) {
 
         // [성능] meta=1 이면 이미지를 싣지 않고 즉시 반환 (모달이 카드 먼저 띄우고
         // 이미지는 /api/questions/images 로 따로 받음 → 스피너 시간 단축)
-        const metaOnly = searchParams.get('meta') === '1';
         if (metaOnly) {
+            // [12/22] img=1 이면 카드 그림 정보를 같이 싣는다 — 전에는 화면이 이 응답을 받은 뒤 /api/questions/images 로 한 번 더 왕복했다(검색은 12/5 에 합쳤다).
+            //   규칙은 그 라우트와 같은 함수(loadCardImages: 비공개 차단·해설 권한). 실패하거나 2초를 넘기면 싣지 않고, 화면이 예전처럼 따로 받는다.
+            let images: Record<string, any[]> | null = null;
+            if (wantImages && results.length > 0) {
+                try {
+                    images = await Promise.race([
+                        loadCardImages(admin, results.map((q: any) => String(q.id)), { withSolutions: solutionsAllowed }),
+                        new Promise<null>(resolve => setTimeout(() => resolve(null), 2000)),
+                    ]);
+                } catch (e) { console.error('[similar-questions] images:', (e as Error)?.message); }
+            }
             results = results.map((q: any) => ({ ...q, question_images: null }));
-            return NextResponse.json({ success: true, data: results, basis, split });
+            return NextResponse.json({ success: true, data: results, basis, split, ...(images ? { images } : {}) });
         }
 
         // 5. RPC 결과를 그대로 사용, question_images만 별도 조회 후 merge
@@ -306,7 +346,7 @@ export async function GET(req: NextRequest) {
 
             // [보안 12/22] 그림은 검색·그림 API 와 같은 규칙으로 거른다(loadCardImages).
             //   전에는 select('*') 그대로 돌려줘 이용권 없는 회원도 해설 캡쳐 주소와 한글 원본 그림을 받을 수 있었다.
-            const imagesMap = await loadCardImages(admin, resultIds, { withSolutions: canSeeSolutions() });
+            const imagesMap = await loadCardImages(admin, resultIds, { withSolutions: solutionsAllowed });   // [12/22] 권한 확인은 위에서 미리 시작해 둔 것
 
             // RPC 결과 순서 유지하면서 similarity + images 병합
             const rpcResults = results;

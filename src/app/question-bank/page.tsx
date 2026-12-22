@@ -8,17 +8,21 @@ import { questionBankLoginUrl } from '@/lib/auth-return';
 import { DRAFT_KEY, parseDraft, draftContext, shouldRestoreDraft, shouldSearchRestoredDraft } from '@/lib/questions/draft';
 import { logQuestionBankEvent, questionBankSession } from '@/lib/analytics/question-bank';
 import { indexQuestionTypeGroups, typeDefinitionKey, type TypeDefinitions } from '@/lib/questions/type-groups';
-import SaveLocationModal from '@/components/storage/SaveLocationModal';
-import AutoGenModal from '@/components/question-bank/AutoGenModal';
-import ChatGenModal from '@/components/question-bank/ChatGenModal';
+// [12/22] 닫혀 있을 때 그리지 않는 창(저장 위치·자동 출제·도우미·보관함 탐색기·출제 자료·유사·사다리·이용권·올리기·제보)은 처음 열 때 받는다 — lazyModals.tsx
+import {
+    LazySaveLocationModal as SaveLocationModal, LazyAutoGenModal as AutoGenModal, LazyChatGenModal as ChatGenModal,
+    LazyFolderExplorer as FolderExplorer, LazySourceCatalog as SourceCatalog, LazySimilarQuestionsModal as SimilarQuestionsModal,
+    LazyLadderModal as LadderModal, LazyPassModal as PassModal, LazyUploadModal as UploadModal, LazyReportModal as ReportModal,
+    QB_CHUNK_FAILED, preloadSimilarModal, preloadSaveFlow, preloadStorageDialogs, preloadGenerators,
+} from '@/components/question-bank/lazyModals';
 import QbBuddy from '@/components/question-bank/QbBuddy';
-import FolderExplorer from '@/components/storage/FolderExplorer';
 import { OPEN_STORAGE_EVENT } from '@/lib/storageLink';
-import SourceCatalog from '@/components/storage/SourceCatalog';
 import FilterSidebar from '@/components/question-bank/FilterSidebar';
 import GuidedTour, { TourStep } from '@/components/GuidedTour';
-
-import QuestionRenderer from '@/components/QuestionRenderer';
+import QuestionCard from '@/components/question-bank/QuestionCard';
+import QbToast, { type QbToastHandle } from '@/components/question-bank/QbToast';
+import { useStableHandler } from '@/lib/useStableHandler';
+import { requestByIds, inIdOrder } from '@/lib/questions/loadByIds';
 
 // 선생님·강사 시험지 만들기 투어
 const TEACHER_TOUR_STEPS: TourStep[] = [
@@ -38,32 +42,20 @@ import DuplicateCheckModal from '@/components/storage/DuplicateCheckModal';
 import ConfigModal from '@/components/question-bank/ConfigModal';
 import AnswerPdfBanner from '@/components/question-bank/AnswerPdfBanner';
 import { isAnswerEntry, answerExamTitle } from '@/lib/role-cta';
-import SimilarQuestionsModal from '@/components/question-bank/SimilarQuestionsModal';
 import SolutionViewerModal from '@/components/question-bank/SolutionViewerModal';
-import ReportModal from '@/components/ReportModal';
 import { prefetchSimilar } from '@/lib/similarPrefetch';
 import Header from '@/components/Header';
-import AccessPolicy from '@/components/AccessPolicy';
 import RecentExams from '@/components/question-bank/RecentExams';
 import { hasEntryContext } from '@/lib/questions/entry';
 import { formatFileSize } from '@/lib/discovery';
-import UploadModal from '@/components/UploadModal';
-import PassModal, { passLine } from '@/components/question-bank/PassModal';
+import { passLine } from '@/lib/qbPassLine';   // [12/22] 문구만 쓰므로 결제 창 파일(PassModal)이 아니라 여기서 가져온다
 import { downloadExamPdf } from '@/lib/pdfDownload';
-import LadderModal from '@/components/question-bank/LadderModal';
 import { QB_LIMITS } from '@/lib/qbPassConfig';
-import { Folder as FolderIcon, Database, X, Trash2, FileText, Search, CheckSquare, ChevronUp, ChevronDown, AlertTriangle } from 'lucide-react';
-import { SUBJECT_UNITS, SUBJECTS_2015, SUBJECTS_2022, compareByCurriculum } from '@/lib/curriculum';
+import { Folder as FolderIcon, Database, X, Trash2, FileText, Search, CheckSquare, ChevronDown } from 'lucide-react';
+import { compareByCurriculum } from '@/lib/curriculum';
 import type { UserItem } from '@/types/storage';
 
 
-
-// A/B형·가/나형 회차는 같은 학년·월·번호를 공유해서 카드 라벨이 완전히 똑같아진다
-// (2010 6월 가형 2번 = 나형 2번). 형은 source_db_id 끝토막에만 있으므로 그걸 꺼내 붙인다.
-function examFormLabel(sourceDbId?: string | null): string {
-    const m = /_([A-B가나])형$/.exec(sourceDbId || '');
-    return m ? ` ${m[1]}형` : '';
-}
 
 /**
  * [시험지출제 퍼널 로깅] 2026-08-26.
@@ -86,7 +78,6 @@ export default function QuestionBankPage() {
     useEffect(() => {
         if (typeof window === 'undefined') return;
         const forced = new URLSearchParams(window.location.search).get('tour') === '1';
-        const seen = localStorage.getItem('mathetf_qb_tour_seen');
         // [모바일] 투어가 바텀시트를 자동으로 열고 그 위에 카드를 겹쳐 첫 화면이 이중 오버레이가 됐다(9/7 감사 ③).
         //   폰에서는 자동 시작하지 않는다. ?tour=1 로 직접 부른 경우만 연다.
         if (!forced && window.innerWidth < 768) return;
@@ -97,8 +88,6 @@ export default function QuestionBankPage() {
         }
     }, []);
 
-    // ?school=○○고등학교 → 그 학교 개인DB만 자동 선택 (학교 페이지 '시험지 만들기'에서 진입)
-    const schoolPrefillDone = useRef(false);
     const [savedCount,setSavedCount]=useState(0);
     const [filterVersion,setFilterVersion]=useState(0);
     const [entryLabel,setEntryLabel]=useState('');
@@ -113,13 +102,21 @@ export default function QuestionBankPage() {
     const [catalogNotice, setCatalogNotice] = useState('');
     const [savedExam, setSavedExam] = useState<{ id: string; name: string; bytes?:number; count?:number } | null>(null);
     // [10/7] 시험지 만들기 이용권 — 남은 무료 횟수·이용권 기간, 다 쓰면 결제 창
-    const { info: passInfo, setInfo: setPassInfo, refresh: loadPass } = usePassInfo();
+    // [12/22] 로그인 쿠키가 없는 방문(하루 수백 건, 대부분 로봇)은 회원 전용 안내만 보므로 이용권 조회(/api/qb-pass)를 보내지 않는다.
+    //   쿠키가 보이면 전처럼 화면이 뜨자마자 조회하고, 쿠키를 못 읽은 회원은 로그인 확인이 끝난 뒤 조회한다(조금 늦을 뿐 결과는 같다).
+    const [maybeMember] = useState(() => { try { return typeof document !== 'undefined' && /(?:^|;\s*)sb-[^=;]*-auth-token/.test(document.cookie); } catch { return false; } });
+    const [user, setUser] = useState<any>(null);
+    const { info: passInfo, setInfo: setPassInfo, refresh: loadPass } = usePassInfo(maybeMember || !!user);
     const [showPass, setShowPass] = useState(false);
     const [examPdfStatus, setExamPdfStatus] = useState('');   // [11/5] 완성 창 PDF 받기 진행 문구
     const [passFrom, setPassFrom] = useState('button');   // [10/12] 결제 화면을 어디서 열었나(계측)
     // [10/8] 이용권이 있으면 한 시험지 문항 한도가 늘어난다(QB_LIMITS) — 서버도 같은 기준으로 다시 확인
     const MAX_CART_SIZE: number = (passInfo?.passUntil || passInfo?.admin) ? QB_LIMITS.pass.questions : QB_LIMITS.free.questions;
     const SAVED_LIMIT: number = (passInfo?.passUntil || passInfo?.admin) ? QB_LIMITS.pass.saved : SAVED_EXAM_LIMIT;   // 보관함 한도(10/8)
+    const maxCartRef = useRef(MAX_CART_SIZE);   // [12/22] 진입 요청이 끝난 시점의 한도를 읽으려고(요청을 보낸 시점엔 이용권 정보가 아직 안 왔을 수 있다)
+    maxCartRef.current = MAX_CART_SIZE;
+    const passKnownRef = useRef(false);   // [12/22] 이용권 정보가 이미 왔는지(같은 구성 연습 진입이 한도를 자르기 전에 본다)
+    passKnownRef.current = !!passInfo;
     const [hasSearched, setHasSearched] = useState(false);
     const [searchError, setSearchError] = useState('');
     const [currentPage, setCurrentPage] = useState(1);
@@ -133,15 +130,23 @@ export default function QuestionBankPage() {
     const itemsPerPage = 50;
 
     // Toast 알림 시스템
-    const [toastMessage, setToastMessage] = useState('');
-    const [toastType, setToastType] = useState<'success' | 'error' | 'info'>('info');
-    const toastTimerRef = useRef<any>(null);
+    // [12/22] 문구 상태는 QbToast 안에 둔다 — 토스트가 뜨고 꺼질 때 이 페이지 전체가 다시 그려지지 않게
+    const toastRef = useRef<QbToastHandle>(null);
     const showToast = useCallback((msg: string, type: 'success' | 'error' | 'info' = 'info') => {
-        setToastMessage(msg);
-        setToastType(type);
-        if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-        toastTimerRef.current = setTimeout(() => setToastMessage(''), 3500);
+        toastRef.current?.show(msg, type);
     }, []);
+    // 창 코드를 못 받은 경우(배포 직후 열어 둔 탭 등) — 화면은 그대로 두고 알린다
+    useEffect(() => {
+        const failed = () => {
+            showToast('화면을 새로 받아야 합니다. 새로고침한 뒤 다시 눌러 주세요.', 'error');
+            // [12/22] 못 받은 창은 빈 화면이라 닫을 단추가 없다 — 열림 표시를 모두 내려 배경 휠 잠금·「다시 눌러도 반응 없음」이 남지 않게 한다
+            setSimilarTarget(null); setLadderTarget(null); setShowSaveModal(false); setShowPass(false);
+            setShowAutoModal(false); setRegenerateItem(null); setShowChatModal(false); setShowStorageModal(false);
+            setReportQuestion(null); setIsUploadModalOpen(false);
+        };
+        window.addEventListener(QB_CHUNK_FAILED, failed);
+        return () => window.removeEventListener(QB_CHUNK_FAILED, failed);
+    }, [showToast]);
 
     // Derived State for performance (O(1) lookup)
     const cartIdSet = useMemo(() => new Set((cart || []).filter(item => item && item.id).map(item => item.id)), [cart]);
@@ -211,7 +216,6 @@ export default function QuestionBankPage() {
     const [chatMounted, setChatMounted] = useState(false);
     const [buddyMood, setBuddyMood] = useState<'idle' | 'busy' | 'done'>('idle');
     const [regenerateItem,setRegenerateItem]=useState<any>(null);
-    const [user, setUser] = useState<any>(null);
     // [10/16] 문항 오류 제보 — 회원 메일 '오류·오타 어떻게 제보하냐'. 신고 목록(exam_reports)에 group_key 'question:<id>' 로 쌓인다
     const [reportQuestion, setReportQuestion] = useState<any>(null);
     const [isDbInitialized, setIsDbInitialized] = useState(false);
@@ -256,6 +260,19 @@ export default function QuestionBankPage() {
     // 마지막 검색이 실제로 쓴 DB 범위. 미선택('전체 문제 검색')일 때 페이징이 범위를 잃지 않게 한다.
     const lastSearchDbIds = useRef<string[]>([]);
     const lastSearchFilters = useRef<any>(null);
+    // [12/22] 「직전에 받아간 회차」 카드는 로그인이 확인되면 바로 한 번 묻는다 — 자료를 고르는 순간 카드가 전처럼 즉시 뜨게(비로그인 방문만 묻지 않는다)
+    const resumeAsked = useRef(false);
+    const resumeWanted = !!user;
+    useEffect(() => {
+        if (!resumeWanted || resumeAsked.current) return;
+        const q = new URLSearchParams(window.location.search);
+        if (q.get('src') || q.get('school')) return;   // 이미 채워져 들어온 사람에겐 필요 없다
+        resumeAsked.current = true;
+        fetch('/api/questions/resume')
+            .then(r => r.json())
+            .then(r => { if (r?.item) setResumeItem(r.item); })
+            .catch(() => { });
+    }, [resumeWanted]);
     const [filterState, setFilterState] = useState<any>(null); // Store filters locally for manual search
     const activeFilterCount = ['subjects', 'units', 'concepts', 'difficulty', 'keywords'].reduce(
         (count, key) => count + (Array.isArray(filterState?.[key]) ? filterState[key].length : 0), 0
@@ -271,11 +288,7 @@ export default function QuestionBankPage() {
     /** 회차 하나를 통째로 장바구니에 담는다. ?src= 진입과 '이어서 만들기' 카드가 같이 쓴다. */
     // variant='similar1' (10/6): 무료PDF 팝업 '유사문제 풀기' 버튼 — 각 문항을 유사 1순위로 바꾼 시험지로 채운다.
     const fillFromSrc = async (src: string, logTitle: string, variant?: 'similar1') => {
-        const res = await fetch('/api/questions/by-ids', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(variant ? { src, variant } : { src }),
-        });
-        const r = await res.json();
+        const { result: r } = await requestByIds(variant ? { src, variant } : { src });   // [12/22] by-ids 호출을 한 함수로(loadByIds.ts)
         const data = (r?.data || []) as any[];
         if (!data.length) return 0;
         const params = new URLSearchParams(window.location.search);
@@ -320,28 +333,9 @@ export default function QuestionBankPage() {
     //   그중 21명은 이미 무료PDF 를 받아본 사람이었다. 만들 학교는 있는데 첫 화면에 할 일이 없었다.
     const [resumeItem, setResumeItem] = useState<{ src: string; school: string; count: number; label: string } | null>(null);
     const [resumeBusy, setResumeBusy] = useState(false);
-    useEffect(() => {
-        const q = new URLSearchParams(window.location.search);
-        if (q.get('src') || q.get('school')) return;   // 이미 채워져 들어온 사람에겐 필요 없다
-        let alive = true;
-        fetch('/api/questions/resume')
-            .then(r => r.json())
-            .then(r => { if (alive && r?.item) setResumeItem(r.item); })
-            .catch(() => { });
-        return () => { alive = false; };
-    }, []);
+    // [12/22] 조회는 위 resumeWanted 효과가 로그인 확인 뒤 한 번 한다 — 전에는 비로그인·로봇 방문에도 물었다.
 
-    // [강사 유입] ?school= 로 들어오면 그 학교 DB만 선택된 상태로 시작 (학교 페이지 → 시험지 만들기 동선)
-    useEffect(() => {
-        if (schoolPrefillDone.current || purchasedDbs.length === 0 || hasEntryContext(new URLSearchParams(window.location.search))) return;
-        schoolPrefillDone.current = true;
-        if (new URLSearchParams(window.location.search).has('resume')) return;
-        const raw = new URLSearchParams(window.location.search).get('school');
-        if (!raw) return;
-        const target = decodeURIComponent(raw);
-        const ids = purchasedDbs.filter((d: any) => d.school === target).map((d: any) => d.id);
-        if (ids.length > 0) setSelectedDbIds(ids);
-    }, [purchasedDbs]);
+    // [12/22] 여기 있던 「?school= 자료 미리 고르기」 효과는 지웠다 — school 이 진입 문맥(ENTRY_KEYS)이라 첫 줄에서 항상 돌아가 본문이 실행될 길이 없었다(학교 진입은 /api/questions/entry 가 처리).
 
     // Header & Points State
     const [purchasedPoints, setPurchasedPoints] = useState<number>(0);
@@ -395,17 +389,21 @@ export default function QuestionBankPage() {
 
     // Pre-fetch Storage Data for Instant Feel — DB/시험지 모달 데이터를 미리 받아 열자마자 표시
     // (storageRefreshKey 변경 시 재프리페치 → 저장 직후에도 최신 유지)
+    const prefetchSeq = useRef(0);
     useEffect(() => {
         if (!user) return;
         // 'db' 미리받기는 쓰는 곳이 없어 뺐다(10/7) — 출제 자료 창은 카탈로그를 직접 읽는다
-        (['exam'] as const).forEach((t) => {
-            fetch(`/api/storage/folders?mode=all&folderType=${t}`)
-                .then(res => res.json())
-                .then(data => {
-                    if (data && !data.error) setStoragePrefetch(prev => ({ ...prev, [t]: data }));
-                })
-                .catch(err => console.error(`Storage Pre-fetch Error(${t}):`, err));
-        });
+        // 마지막 요청의 응답만 쓰고, 실패하면 비운다 — 비어 있으면 탐색기가 뜰 때 직접 받는다(옛 목록을 새것으로 믿지 않게)
+        const seq = ++prefetchSeq.current;
+        const drop = () => { if (seq === prefetchSeq.current) setStoragePrefetch(prev => ({ ...prev, exam: undefined })); };
+        fetch('/api/storage/folders?mode=all&folderType=exam')
+            .then(async res => {
+                const data = await res.json();
+                if (seq !== prefetchSeq.current) return;
+                if (res.ok && data && !data.error) setStoragePrefetch(prev => ({ ...prev, exam: data }));
+                else drop();
+            })
+            .catch(err => { console.error('Storage Pre-fetch Error(exam):', err); drop(); });
     }, [user, storageRefreshKey]);
 
 
@@ -430,6 +428,9 @@ export default function QuestionBankPage() {
     };
 
     useEffect(() => {
+        // [12/22] 자료 목록은 서버가 쿠키로 회원을 판단하므로 로그인 확인(인증 서버 왕복)을 기다릴 이유가 없다 — 로그인 쿠키가 보이면 동시에 출발시킨다.
+        //   목록이 먼저 와도 「준비됨」 표시(isDbInitialized)는 전처럼 로그인 확인이 끝난 뒤에 켠다. 쿠키가 안 보이면 예전 순서 그대로다.
+        const earlyCatalog = maybeMember ? fetchPurchasedDbs() : null;
         // Check auth
         supabase.auth.getUser().then(({ data }) => {
             setUser(data.user);
@@ -439,7 +440,7 @@ export default function QuestionBankPage() {
                 // [10/7] 예전엔 여기서 /api/storage/sync 로 전체 자료(약 2,200개)를 회원마다 user_items 에 복사했다.
                 //   지금 출제 자료 창(SourceCatalog)은 /api/questions/catalog 를 바로 읽어서 그 복사본을 아무도 안 쓴다.
                 //   방문할 때마다 수천 행을 읽고 쓰기만 해서(누적 58만 행) 뺐다.
-                fetchPurchasedDbs(data.user.id, data.user.email ?? undefined).finally(() => setIsDbInitialized(true));
+                (earlyCatalog ?? fetchPurchasedDbs()).finally(() => setIsDbInitialized(true));
                 fetchMyPoints(data.user.id);
             } else {
                 // [12/22] 비로그인은 회원 전용 안내만 보인다(10/26) — 쓰지도 않는 자료 목록(압축 뒤 300KB 대)을 받지 않는다
@@ -451,7 +452,7 @@ export default function QuestionBankPage() {
         setLoading(false);
     }, []);
 
-    const fetchPurchasedDbs = async (userId: string, userEmail?: string) => {
+    const fetchPurchasedDbs = async () => {   // [12/22] 쓰지 않던 인자(userId·userEmail) 제거 — 권한은 서버가 쿠키로 판단한다
         try {
             const response = await fetch(hasEntryContext(new URLSearchParams(window.location.search)) ? '/api/questions/catalog?fresh=1' : '/api/questions/catalog');   // [12/22] 링크 진입은 새 목록(방금 등록된 회차 대비)
             const result = await response.json();
@@ -832,17 +833,12 @@ export default function QuestionBankPage() {
                 return showToast('이 시험지는 재편집 기능을 지원하지 않는 이전 버전입니다. 새록게 생성한 시험지부터 재편집이 가능합니다.', 'info');
             }
 
-            const res = await fetch('/api/questions/by-ids', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ids: qIds }),
-            });
-            const result = await res.json();
-            if (!res.ok || !result.success) throw new Error(result.error || '문항 데이터를 불러올 수 없습니다.');
+            const { ok, result } = await requestByIds({ ids: qIds });
+            if (!ok || !result.success) throw new Error(result.error || '문항 데이터를 불러올 수 없습니다.');
             const data = result.data;
             if (!data || data.length === 0) throw new Error('문항 데이터를 불러올 수 없습니다.');
 
-            const sortedData = qIds.map((id: string) => data.find((q: any) => q.id === id)).filter(Boolean);
+            const sortedData = inIdOrder(qIds, data);
             setCart(sortedData);
             setViewMode('review');
             setShowStorageModal(false);
@@ -907,10 +903,7 @@ export default function QuestionBankPage() {
         if (!baseIds.length) { showToast('이 시험지에는 문항 기록이 없어 비슷한 문제를 찾을 수 없습니다.', 'info'); return; }
         if (cart.length && !window.confirm(`지금 담아 둔 ${cart.length}문항을 비우고 새 시험지를 만들까요?`)) return;
         showToast('비슷한 문제를 찾는 중…', 'info');
-        const r = await fetch('/api/questions/by-ids', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ variant: 'similar1', base: baseIds, exclude }),
-        }).then(x => x.json()).catch(() => null);
+        const r = await requestByIds({ variant: 'similar1', base: baseIds, exclude }).then(x => x.result).catch(() => null);
         const data = (r?.data || []) as any[];
         if (!data.length) { showToast(r?.error || '비슷한 문제를 찾지 못했습니다.', 'error'); return; }
         setCart(data.slice(0, MAX_CART_SIZE));
@@ -1278,6 +1271,7 @@ export default function QuestionBankPage() {
         void fetch('/api/log/feature', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
             body: JSON.stringify({ feature: 'qb_generate_click', title: `${answerIntent ? 'v2|answer' : 'standard'}|${params.get('origin') || 'direct'}|${cart.length}|${answerSource}` }),
         }).catch(() => {});
+        preloadSaveFlow();   // [12/22] 다음 단계(저장 위치 창·이용권 창) 코드를 설정 창이 떠 있는 동안 받아 둔다
         setShowConfigModal(true);
     };
 
@@ -1309,14 +1303,10 @@ export default function QuestionBankPage() {
                     if (Array.isArray(legacy)) ids = legacy.filter(x => typeof x === 'string').slice(0, 50);
                 }
                 if (ids.length) {
-                    const response = await fetch('/api/questions/by-ids', {
-                        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }),
-                    });
-                    const result = await response.json();
-                    if (!response.ok || !Array.isArray(result.data)) throw new Error('이전 문제를 불러오지 못했습니다. 새로고침하면 다시 시도합니다.');
-                    const map = new Map(result.data.map((q: any) => [q.id, q]));
+                    const { ok, result } = await requestByIds({ ids });
+                    if (!ok || !Array.isArray(result.data)) throw new Error('이전 문제를 불러오지 못했습니다. 새로고침하면 다시 시도합니다.');
                     if (active) {
-                        const restored = ids.map(id => map.get(id)).filter(Boolean);
+                        const restored = inIdOrder(ids, result.data);
                         setCart(restored);
                         if (restored.length && isAnswerEntry(params) && !draft?.title) setExamTitle(answerExamTitle(params.get('src')!, restored[0] as any));
                         if (!restored.length) setViewMode('search');
@@ -1330,34 +1320,65 @@ export default function QuestionBankPage() {
         return () => { active = false; };
     }, [showToast]);
 
+    // [12/22] 작업 임시 보관을 0.4초 묶어 마지막 값만 쓴다 — 전에는 담기·조건·제목 한 글자마다 바로 두 열쇠에 썼다(자료를 수천 개 고른 상태면 한 번에 수백 KB).
+    //   보관할 내용(주소의 진입 문맥·시각 포함)은 바뀐 그 순간의 값으로 잡아 두고, 글자로 바꿔 쓰는 일만 미룬다.
+    //   화면을 떠나거나(pagehide) 탭이 가려지거나 이 화면이 내려갈 때는 기다리지 않고 바로 쓴다.
+    //   옛 열쇠 exam_cart_ids 는 초안이 7일 지나 버려진 뒤 담은 문항을 살리는 길이라 계속 쓴다(담은 문항이 바뀐 때만).
+    const pendingDraft = useRef<(() => void) | null>(null);
+    const draftTimer = useRef<number | null>(null);
+    const lastCartIdsJson = useRef<string | null>(null);
+    const flushDraft = useCallback(() => {
+        if (draftTimer.current !== null) { window.clearTimeout(draftTimer.current); draftTimer.current = null; }
+        const write = pendingDraft.current;
+        pendingDraft.current = null;
+        write?.();
+    }, []);
     useEffect(() => {
         if (!draftReady) return;
-        try {
-            const ids = cart.map(q => q.id);
-            localStorage.setItem('exam_cart_ids', JSON.stringify(ids));
-            localStorage.setItem(DRAFT_KEY, JSON.stringify({ version: 1, updatedAt: Date.now(), entryContext:draftContext(new URLSearchParams(window.location.search)), cartIds: ids,
-                selectedDbIds, excludedQuestionIds, selectedExamIds, filters: filterState, title: examTitle,
-                questionsPerColumn, viewMode, autoOpen: showAutoModal && !regenerateItem }));
-        } catch { showToast('이 브라우저에서 작업을 임시 보관할 수 없습니다.', 'info'); }
-    }, [draftReady, cart, selectedDbIds, excludedQuestionIds, selectedExamIds, filterState, examTitle, questionsPerColumn, viewMode, showAutoModal, regenerateItem, showToast]);
+        const ids = cart.map(q => q.id);
+        const draft = { version: 1, updatedAt: Date.now(), entryContext:draftContext(new URLSearchParams(window.location.search)), cartIds: ids,
+            selectedDbIds, excludedQuestionIds, selectedExamIds, filters: filterState, title: examTitle,
+            questionsPerColumn, viewMode, autoOpen: showAutoModal && !regenerateItem };
+        pendingDraft.current = () => {
+            try {
+                const idsJson = JSON.stringify(ids);
+                if (idsJson !== lastCartIdsJson.current) { localStorage.setItem('exam_cart_ids', idsJson); lastCartIdsJson.current = idsJson; }
+                localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+            } catch { showToast('이 브라우저에서 작업을 임시 보관할 수 없습니다.', 'info'); }
+        };
+        if (draftTimer.current !== null) window.clearTimeout(draftTimer.current);
+        draftTimer.current = window.setTimeout(flushDraft, 400);
+    }, [draftReady, cart, selectedDbIds, excludedQuestionIds, selectedExamIds, filterState, examTitle, questionsPerColumn, viewMode, showAutoModal, regenerateItem, showToast, flushDraft]);
+    useEffect(() => {
+        const onHide = () => { if (document.visibilityState === 'hidden') flushDraft(); };
+        window.addEventListener('pagehide', flushDraft);
+        document.addEventListener('visibilitychange', onHide);
+        return () => { window.removeEventListener('pagehide', flushDraft); document.removeEventListener('visibilitychange', onHide); flushDraft(); };
+    }, [flushDraft]);
 
 
     const entryStarted=useRef(false);
     useEffect(()=>{
       const params=new URLSearchParams(window.location.search);
-      if(!draftReady||!isDbInitialized||restoredDraftRef.current||entryStarted.current||params.has('resume')||!hasEntryContext(params))return;
+      // [12/22] 예시 5문항(?demo=1)·같은 구성 연습(?blueprint=)은 문항을 바로 담을 뿐 화면의 자료 목록을 쓰지 않는다 — 목록(압축 뒤 300KB 대)을 기다리지 않고 로그인 확인 뒤 바로 보낸다.
+      //   그 밖의 진입(학교·자료·모의 회차)은 아래 검색이 목록으로 범위를 거르므로 전처럼 목록이 온 뒤에 보낸다. 비로그인은 보내지 않는다(전에는 401 을 받으러 한 번 갔다).
+      const noCatalogNeeded=params.get('demo')==='1'||!!params.get('blueprint');
+      if(!draftReady||!authChecked||!user||(!isDbInitialized&&!noCatalogNeeded)||restoredDraftRef.current||entryStarted.current||params.has('resume')||!hasEntryContext(params))return;
       entryStarted.current=true;
       const entryQuery=new URLSearchParams(params);if(entryQuery.get('demo')!=='1'&&!entryQuery.get('blueprint'))entryQuery.set('noq','1');   // [12/22] 문항은 아래 검색이 받는다
       fetch(`/api/questions/entry?${entryQuery}`).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error);
        setSelectedDbIds(d.dbIds);setFilterState(d.filters);setFilterVersion(v=>v+1);setEntryLabel(d.label);
-       if(d.demo){const detail=await fetch('/api/questions/by-ids',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:d.data.map((q:any)=>q.id)})}).then(r=>r.json());
-        if(detail.data?.length!==5)throw Error('예시 문항을 불러오지 못했습니다.');setCart(d.data.map((q:any)=>detail.data.find((x:any)=>x.id===q.id)));setExamTitle('기출 5문항 체험');setViewMode('review');logQb('qb_demo');}
-       else if(d.cart){const detail=await fetch('/api/questions/by-ids',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:d.data.map((q:any)=>q.id)})}).then(r=>r.json());
-        const rows=d.data.map((q:any)=>detail.data?.find((x:any)=>x.id===q.id)).filter(Boolean);if(!rows.length)throw Error('문항을 불러오지 못했습니다.');
-        setCart(rows.slice(0,MAX_CART_SIZE));setExamTitle(String(d.label).slice(0,100));setViewMode('review');if(d.notice)showToast(d.notice,'info');logQb('qb_cart_add',`blueprint:${rows.length}`);}
+       if(d.demo){const wantIds:string[]=d.data.map((q:any)=>q.id);const detail=(await requestByIds({ids:wantIds})).result;
+        if(detail.data?.length!==5)throw Error('예시 문항을 불러오지 못했습니다.');const demoRows=inIdOrder(wantIds,detail.data);if(demoRows.length!==wantIds.length)throw Error('예시 문항을 불러오지 못했습니다.');setCart(demoRows);setExamTitle('기출 5문항 체험');setViewMode('review');logQb('qb_demo');}
+       else if(d.cart){const wantIds:string[]=d.data.map((q:any)=>q.id);const detail=(await requestByIds({ids:wantIds})).result;
+        const rows=inIdOrder(wantIds,detail.data);if(!rows.length)throw Error('문항을 불러오지 못했습니다.');
+        // [12/22] 한도를 넘는 구성인데 이용권 정보가 아직 안 왔으면 한 번 확인하고 자른다 — 이용권 회원의 문항이 무료 한도로 잘리지 않게
+        let cap=maxCartRef.current;
+        if(rows.length>cap&&!passKnownRef.current){try{const p=await fetch('/api/qb-pass',{cache:'no-store'}).then(r=>r.json());if(p?.loggedIn&&(p.passUntil||p.admin))cap=QB_LIMITS.pass.questions;}catch{/* 못 받으면 지금 한도대로 */}}
+        setCart(rows.slice(0,cap));setExamTitle(String(d.label).slice(0,100));setViewMode('review');if(d.notice)showToast(d.notice,'info');logQb('qb_cart_add',`blueprint:${rows.length}`);}
        else{await fetchQuestions(d.dbIds,d.filters,1);}
       }).catch(e=>{setEntryFailure(true);setSelectedDbIds([]);setQuestions([]);setTotalQuestions(0);setHasSearched(true);setEntryLabel((e as Error).message);showToast((e as Error).message,'error');});
-    },[draftReady,isDbInitialized]);
+    },[draftReady,isDbInitialized,authChecked,user]);
     useEffect(()=>{
       if(!draftReady||!isDbInitialized||!restoredDraftRef.current||searchedRestoredDraft.current)return;
       searchedRestoredDraft.current=true;
@@ -1370,7 +1391,7 @@ export default function QuestionBankPage() {
       if(fresh&&(!scope.length||scope.length!==item.dbIds.length)){showToast('이전 시험지의 자료 범위를 모두 이용할 수 없습니다. 자료를 직접 선택해주세요.','error');return;}
       if(fresh){setRegenerateItem({...item,dbIds:scope});setShowAutoModal(true);return;}
       let restored:any[]=[];
-      if(!fresh){try{const r=await fetch('/api/questions/by-ids',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:item.ids})});const d=await r.json();if(!r.ok||d.data?.length!==item.ids.length)throw Error();const map=new Map(d.data.map((q:any)=>[q.id,q]));restored=item.ids.map((id:string)=>map.get(id));}catch{showToast('전체 문항을 불러오지 못했습니다. 기존 작업은 유지됩니다.','error');return;}}
+      if(!fresh){try{const {ok,result:d}=await requestByIds({ids:item.ids});if(!ok||d.data?.length!==item.ids.length)throw Error();restored=inIdOrder(item.ids,d.data);if(restored.length!==item.ids.length)throw Error();}catch{showToast('전체 문항을 불러오지 못했습니다. 기존 작업은 유지됩니다.','error');return;}}
       setSelectedDbIds(scope);setFilterState(item.filters);setFilterVersion(v=>v+1);setQuestionsPerColumn(item.questionsPerColumn);setExamTitle(`${item.name} 다시 만들기`.slice(0,100));setEntryLabel(`${item.name}에서 이어서 출제`);setEntryFailure(false);
       setRecentOpen(false);setCart(restored);setExcludedQuestionIds([]);setViewMode('review');showToast('시험지를 불러왔습니다. 수정 후 저장하면 새 시험지로 남습니다.');
       logQb('qb_clone');
@@ -1438,7 +1459,6 @@ export default function QuestionBankPage() {
                     : '보관함에 저장되었습니다! 아래 파일 받기 버튼을 눌러주세요.',
                 'success');
             setCart([]);
-            try{localStorage.removeItem('exam_cart');}catch{}
             setShowSaveModal(false);
             setViewMode('search');
 
@@ -1465,16 +1485,38 @@ export default function QuestionBankPage() {
     const [showDuplicateModal, setShowDuplicateModal] = useState(false);
     const [showMobileSidebar, setShowMobileSidebar] = useState(false);
 
-    // Mouse Parallax for Hero Section
-    const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
-    const heroRef = useRef<HTMLDivElement>(null);
-    const handleHeroMouse = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-        if (!heroRef.current) return;
-        const rect = heroRef.current.getBoundingClientRect();
-        const x = ((e.clientX - rect.left) / rect.width - 0.5) * 2; // -1 to 1
-        const y = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
-        setMousePos({ x, y });
-    }, []);
+    // [12/22] 쓰이지 않던 mousePos·heroRef·handleHeroMouse(옛 첫 화면 효과)와 저장 뒤 localStorage 'exam_cart' 지우기(쓰는 열쇠는 exam_cart_ids)를 지웠다
+
+    // [12/22] 카드(QuestionCard, React.memo)에 넘기는 함수들 — 주소를 고정해, 카드 한 장 담기·제목 입력 같은 일에 나머지 카드가 다시 그려지지 않게 한다.
+    //   안의 로직은 카드가 페이지 안에 있을 때와 같다(누르는 순간 가장 최근 상태로 실행된다).
+    const cardToggleCart = useStableHandler(toggleCart);
+    const cardTogglePick = useCallback((id: string) => setSelectedReviewIds(prev => { const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next; }), []);
+    const cardDragStart = useStableHandler(handleDragStart);
+    const cardDragOver = useStableHandler(handleDragOver);
+    const cardDragEnd = useStableHandler(handleDragEnd);
+    const cardMoveUnit = useStableHandler(moveUnit);
+    const cardLadder = useStableHandler((q: any) => { if (!user) { setShowLoginGate(true); return; } setLadderTarget(q); });
+    const cardSimilar = useStableHandler((q: any) => { if (!user) { setShowLoginGate(true); return; } setSimilarTarget(q); });
+    // [성능] 누르기 전(올림·터치 시작)에 유사문항 요청을 시작해 둔다 → 모달이 이어받음. 창 코드도 같이 받아 둔다(12/22)
+    const cardSimilarWarm = useStableHandler((q: any) => { if (user) { prefetchSimilar(q.id); preloadSimilarModal(); } });
+    const cardReport = useStableHandler((q: any) => { if (!user) { setShowLoginGate('solution'); return; } setReportQuestion(q); });
+    const cardSolution = useStableHandler((q: any) => { if (!user) { setShowLoginGate('solution'); return; } setSolutionTarget(q); });
+    const cardRetryImages = useStableHandler(retryQuestionImages);
+    const cardMoveInCart = useStableHandler(moveInCart);
+
+    // [12/22] 올리기·오류 제보 창은 처음 열 때 코드를 받고, 한 번 연 뒤에는 전처럼 계속 올려 둔다(닫아도 입력하던 내용이 남는 동작 유지)
+    const uploadMounted = useRef(false);
+    if (isUploadModalOpen) uploadMounted.current = true;
+    const reportMounted = useRef(false);
+    if (reportQuestion) reportMounted.current = true;
+
+    // [12/22] 처음 열 때 받는 창 코드를 한가할 때 미리 받아 둔다 — 「출제 자료」·「만든 시험지」는 누르자마자 떠야 한다
+    useEffect(() => {
+        if (!user) return;
+        const t1 = window.setTimeout(preloadStorageDialogs, 1200);
+        const t2 = window.setTimeout(preloadGenerators, 3000);
+        return () => { window.clearTimeout(t1); window.clearTimeout(t2); };
+    }, [user]);
 
     if (authChecked && !user) {
         return (
@@ -1781,7 +1823,6 @@ export default function QuestionBankPage() {
                             <FilterSidebar
                                 key={(draftReady ? 'restored' : 'loading')+filterVersion}
                                 initialFilters={filterState}
-                                dbFilter={null}
                                 selectedDbIds={selectedDbIds}
                                 purchasedDbs={purchasedDbs}
                                 onFilterChange={(filters) => {
@@ -2071,238 +2112,37 @@ export default function QuestionBankPage() {
                                             <span className="shrink-0 text-xs text-[#5F6B78]">· {examGroups[idx].count}문항{examGroups[idx].start + examGroups[idx].count >= questions.length && questions.length < totalQuestions ? '+' : ''}</span>
                                         </h3>
                                     )}
+                                    {/* [12/22] 카드 한 장은 QuestionCard(React.memo) — 넘기는 값이 바뀐 카드만 다시 그린다. 모양·동작은 옮기기 전과 같다 */}
                                     {!collapsed && (
-                                    <div
-                                        role="checkbox"
-                                        tabIndex={0}
-                                        aria-label={`${idx+1}번 문항 ${viewMode==='search'?'담기':'선택'}`}
-                                        aria-checked={viewMode==='search'?inCart:selectedReviewIds.has(q.id)}
-                                        onClick={(e) => {
-                                            if ((e.target as HTMLElement).closest('button,a,input,label')) return;
-                                            if(viewMode==='search')toggleCart(q);
-                                            else setSelectedReviewIds(prev=>{const next=new Set(prev);next.has(q.id)?next.delete(q.id):next.add(q.id);return next;});
-                                        }}
-                                        onKeyDown={(e) => {
-                                            if(e.target!==e.currentTarget||!['Enter',' '].includes(e.key))return;
-                                            e.preventDefault();
-                                            if(viewMode==='search')toggleCart(q);
-                                            else setSelectedReviewIds(prev=>{const next=new Set(prev);next.has(q.id)?next.delete(q.id):next.add(q.id);return next;});
-                                        }}
-
-                                        draggable={viewMode === 'review'}
-                                        onDragStart={(e) => {
-                                            if (viewMode !== 'review') return;
-                                            // data-no-drag 요소에서 시작된 드래그는 차단 (번호 뱃지 클릭)
-                                            const t = e.target as HTMLElement;
-                                            if (t.closest('[data-no-drag]')) {
-                                                e.preventDefault();
-                                                return;
-                                            }
-                                            handleDragStart(idx);
-                                        }}
-                                        onDragOver={(e) => viewMode === 'review' && handleDragOver(e, idx)}
-                                        onDragEnd={() => viewMode === 'review' && handleDragEnd()}
-                                        className={`qb-card relative min-h-[450px] max-h-[780px] rounded-2xl shadow-sm border transition flex flex-col overflow-hidden group
-                                            ${viewMode === 'review'
-                                                ? draggingIndex === idx
-                                                    ? `opacity-40 scale-95 border-dashed ${isSimilarReview ? 'border-orange-200 border-l-4 border-l-orange-400' : 'border-[#1B7E7A]'}`
-                                                    : selectedReviewIds.has(q.id)
-                                                        ? `bg-[#E8F6F5] ring-2 ring-[#1B7E7A] cursor-move hover:shadow-md ${isSimilarReview ? 'border-orange-200 border-l-4 border-l-orange-400' : 'border-[#1B7E7A]'}`
-                                                        : isSimilarReview
-                                                            ? 'bg-white border-orange-200 border-l-4 border-l-orange-400 cursor-move hover:border-orange-300 hover:shadow-md'
-                                                            : 'bg-white border-slate-200 cursor-move hover:border-[#BFE5E2] hover:shadow-md'
-                                                : inCart ? 'bg-[#E8F6F5] border-[#1B7E7A] ring-2 ring-[#1B7E7A] shadow-md cursor-pointer' : 'bg-white hover:shadow-lg border-gray-200 cursor-pointer'}
-                                        `}
-                                    >
-                                        {/* Header */}
-                                        <div className={`flex justify-between items-center p-4 border-b ${viewMode === 'review' ? 'flex-wrap gap-2' : ''} ${isSimilarReview ? 'bg-orange-50 border-orange-100' : 'bg-gray-50/50'}`}>
-                                            <div className={`flex items-center gap-2 flex-wrap ${viewMode === 'review' ? 'w-full min-w-0 break-words' : ''}`}>
-                                                {/* 번호 뱃지 클릭 시 선택/해제 토글 */}
-                                                <span
-                                                    data-no-drag="true"
-                                                    onMouseDown={(e) => {
-                                                        if (viewMode === 'review' && !q._similarOf) e.stopPropagation();
-                                                    }}
-                                                    onClick={(e) => {
-                                                        if (viewMode !== 'review' || q._similarOf) return;
-                                                        e.stopPropagation();
-                                                        e.preventDefault();
-                                                        setSelectedReviewIds(prev => {
-                                                            const next = new Set(prev);
-                                                            if (next.has(q.id)) next.delete(q.id);
-                                                            else next.add(q.id);
-                                                            return next;
-                                                        });
-                                                    }}
-                                                    className={`${isSimilarReview ? 'min-w-7 px-1.5 shrink-0' : 'w-7'} h-7 rounded-lg flex items-center justify-center font-black text-sm transition-colors select-none
-                                                        ${viewMode === 'review' && !q._similarOf ? 'cursor-pointer' : ''}
-                                                        ${isSimilarReview
-                                                            ? `bg-orange-100 text-orange-800 ${selectedReviewIds.has(q.id) ? 'ring-2 ring-[#1B7E7A]/50' : ''}`
-                                                            : selectedReviewIds.has(q.id)
-                                                            ? 'bg-[#1B7E7A] text-white ring-2 ring-[#1B7E7A]/50'
-                                                            : viewMode === 'review' ? 'bg-[#1B7E7A] text-white hover:bg-[#1B7E7A]' : 'bg-slate-200 text-slate-500'
-                                                        }`}
-                                                    title={viewMode === 'review' && !q._similarOf ? '클릭하여 선택' : ''}
-                                                >
-                                                    {isSimilarReview ? reviewLabel : (viewMode==='search'?inCart:selectedReviewIds.has(q.id)) ? '✓' : idx + 1}
-                                                </span>
-                                                {similarCount > 0 && (
-                                                    <span className="max-w-full border border-orange-300 text-orange-700 text-[10px] px-2 py-0.5 rounded-md font-bold">
-                                                        유사 {similarCount}개 ↓
-                                                    </span>
-                                                )}
-                                                <span className={`bg-[#E8F6F5] text-[#1B7E7A] text-xs px-2 py-0.5 rounded-md font-bold ${viewMode === 'review' ? 'max-w-full' : ''}`}>
-                                                    {q.unit || '단원 미정'}
-                                                </span>
-                                                {isAdmin && unitMoves[q.id]?.queued && (
-                                                    <span className="bg-amber-50 text-amber-700 text-[10px] px-2 py-0.5 rounded-md font-bold border border-amber-200">
-                                                        이동 대기: {unitMoves[q.id].subject} {unitMoves[q.id].unit}
-                                                    </span>
-                                                )}
-                                                {/* [10/20] 운영자 전용 단원 옮기기 — 같은 과목 단원은 바로, 다른 과목은 이동 대기 */}
-                                                {/* [12/22] 누른 카드에만 목록을 그린다 — 전에는 카드마다 선택지 약 58개를 매 렌더 새로 만들었다 */}
-                                                {isAdmin && moveUnitId !== q.id && (
-                                                    <button type="button" data-no-drag="true"
-                                                        onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setMoveUnitId(q.id); }}
-                                                        className="text-[10px] font-bold text-slate-500 border border-slate-200 rounded-md px-1 py-0.5 bg-white whitespace-nowrap">단원 옮기기</button>
-                                                )}
-                                                {isAdmin && moveUnitId === q.id && (
-                                                    <select
-                                                        data-no-drag="true" aria-label="단원 옮기기" value="" autoFocus ref={moveSelRef}
-                                                        onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}
-                                                        onBlur={() => setMoveUnitId(null)}
-                                                        onChange={e => { setMoveUnitId(null); moveUnit(q, e.target.value); }}
-                                                        className="text-[10px] font-bold text-slate-500 border border-slate-200 rounded-md px-1 py-0.5 bg-white max-w-[7.5rem]"
-                                                    >
-                                                        <option value="">단원 옮기기</option>
-                                                        {(() => {
-                                                            const subs = ((SUBJECTS_2015 as readonly string[]).includes(q.subject) && !(SUBJECTS_2022 as readonly string[]).includes(q.subject) ? SUBJECTS_2015 : SUBJECTS_2022) as readonly string[];
-                                                            const order = [q.subject, ...subs.filter(s => s !== q.subject)].filter(s => SUBJECT_UNITS[s]);
-                                                            return order.map(s => (
-                                                                <optgroup key={s} label={s === q.subject ? `${s} (같은 과목 — 바로)` : `${s} (다른 과목 — 대기)`}>
-                                                                    {SUBJECT_UNITS[s].filter(u => !(s === q.subject && u === q.unit)).map(u => <option key={u} value={`${s}|${u}`}>{u}</option>)}
-                                                                </optgroup>
-                                                            ));
-                                                        })()}
-                                                    </select>
-                                                )}
-                                                {/* [교과외] 현행 교육과정에서 삭제된 단원 — 시험지에 담기 전에 눈에 띄어야 함 */}
-                                                {q.is_off_curriculum && (
-                                                    <span
-                                                        title="현행 교육과정에서 삭제된 단원입니다"
-                                                        className="bg-amber-100 text-amber-800 text-[10px] px-2 py-0.5 rounded-md font-bold border border-amber-200"
-                                                    >
-                                                        교과외
-                                                    </span>
-                                                )}
-                                                <span className="text-[11px] font-bold text-gray-500">
-                                                    {/* [10/25 대표] 교재는 '고1 원본 1번'이 무슨 말인지 모름 → '단원 › 묶음 N번' (교재 이름은 카드 아래에 있다) */}
-                                                    {String(q.source_db_id || '').includes(' > ')
-                                                        ? `${String(q.source_db_id).split(' > ').slice(1).join(' › ')} ${q.question_number}번`
-                                                        : <>{q.year && `${q.year}년 `}{q.grade && `${q.grade} `}{q.school === '수능' ? '대학수학능력시험' : q.semester}{examFormLabel(q.source_db_id)} 원본 {q.question_number}번</>}
-                                                </span>
-                                            </div>
-                                            <div className={`flex items-center gap-2 ${viewMode === 'review' ? 'flex-wrap max-w-full ml-auto' : ''}`}>
-                                                {/* [수업 사다리] 이 문항을 가르치기 전에 시킬 쉬운 문항부터 3단으로 담는다.
-                                                    난이도 5 이상에서만 의미가 있다(그 아래는 내려갈 계단이 없다). */}
-                                                {Number(q.difficulty) >= 5 && (
-                                                    <button
-                                                        onClick={(e) => { e.stopPropagation(); if (!user) { setShowLoginGate(true); return; } setLadderTarget(q); }}
-                                                        className="px-2 py-1 bg-[#1B7E7A] hover:bg-[#166B68] text-white rounded-md shadow-sm transition-all flex items-center gap-1 whitespace-nowrap"
-                                                        title="이 문항까지 올라가는 사다리(기초→유형→목표)를 미리 보고 담습니다"
-                                                    >
-                                                        <span className="text-[11px] font-bold">수업 사다리</span>
-                                                    </button>
-                                                )}
-                                                {viewMode === 'review' && (
-                                                    <button
-                                                        onClick={(e) => { e.stopPropagation(); if (!user) { setShowLoginGate(true); return; } setSimilarTarget(q); }}
-                                                        // [성능] 누르기 전(올림·터치 시작)에 유사문항 요청을 시작해 둔다 → 모달이 이어받음
-                                                        onPointerEnter={() => { if (user) prefetchSimilar(q.id); }}
-                                                        onPointerDown={() => { if (user) prefetchSimilar(q.id); }}
-                                                        className="px-2 py-1 bg-[#A47864] hover:bg-[#8A6553] text-white rounded-md shadow-sm transition-all flex items-center gap-1 whitespace-nowrap"
-                                                        title="유사문항 찾기"
-                                                    >
-                                                        <Search size={13} />
-                                                        <span className="text-[10px] font-bold">유사</span>
-                                                    </button>
-                                                )}
-                                                <span className={`text-[10px] px-2 py-0.5 rounded-full font-black ${
-                                                    !q.difficulty ? 'bg-slate-100 text-slate-500' :
-                                                    Number(q.difficulty) >= 7 ? 'bg-red-100 text-red-600' :
-                                                    Number(q.difficulty) >= 4 ? 'bg-orange-100 text-orange-600' :
-                                                    'bg-emerald-100 text-emerald-600'
-                                                }`}>
-                                                    {q.difficulty ? `Lv.${q.difficulty}` : '미정'}
-                                                </span>
-                                                {viewMode === 'review' && (
-                                                    <button
-                                                        aria-label={`${idx+1}번 문항 삭제`} onClick={(e) => { e.stopPropagation(); toggleCart(q); }}
-                                                        className="p-1 hover:bg-red-50 text-slate-300 hover:text-red-500 rounded-md transition-all"
-                                                    >
-                                                        <Trash2 size={16} />
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </div>
-
- {/* Content */}
-                                        <div className="p-3 bg-white flex-auto min-h-0 overflow-y-auto scrollbar-thin">
-                                            {q.question_images === null ? (
-                                                // 이미지 로딩 중 스켈레톤
-                                                <div className="space-y-2 animate-pulse">
-                                                    <div className="h-4 bg-gray-200 rounded w-3/4" />
-                                                    <div className="h-4 bg-gray-200 rounded w-full" />
-                                                    <div className="h-20 bg-gray-200 rounded w-full mt-3" />
-                                                    <div className="h-4 bg-gray-200 rounded w-1/2" />
-                                                </div>
-                                            ) : (
-                                                <QuestionRenderer
-                                                    xmlContent={q.content_xml}
-                                                    externalImages={q.question_images}
-                                                    loadError={q.imageLoadError}
-                                                    onRetry={() => retryQuestionImages(q.id)}
-                                                    displayMode="question"
-                                                    showDownloadAction={false}
-                                                    className="border-none shadow-none !p-0 !text-base"
-                                                />
-                                            )}
-                                        </div>
-
-                                        {/* Meta/Actions Footer */}
-                                        <div className="px-4 py-3 bg-white border-t flex flex-wrap gap-2 items-center justify-between">
-                                            <div className="text-[12px] sm:text-[10px] text-slate-400 font-medium truncate flex-1 pr-2">
-                                                {q.school} {q.year||q.exam_year}
-                                            </div>
-                                            {/* [모바일 ②] 순서 이동 — 헤더에 두면 390px 에서 뱃지가 줄바꿈되어 푸터(검토 모드엔 비어 있음)에 둔다. 데스크톱은 드래그. */}
-                                            {viewMode === 'review' && (
-                                                <div className="flex items-center gap-1.5 md:hidden" data-no-drag="true">
-                                                    <button onClick={(e) => { e.stopPropagation(); moveInCart(idx, -1); }} disabled={idx === 0} aria-label="위로" className="w-10 h-9 rounded-lg bg-white border border-slate-200 text-slate-600 disabled:opacity-30 flex items-center justify-center active:bg-slate-100"><ChevronUp size={16} /></button>
-                                                    <button onClick={(e) => { e.stopPropagation(); moveInCart(idx, 1); }} disabled={idx === cart.length - 1} aria-label="아래로" className="w-10 h-9 rounded-lg bg-white border border-slate-200 text-slate-600 disabled:opacity-30 flex items-center justify-center active:bg-slate-100"><ChevronDown size={16} /></button>
-                                                </div>
-                                            )}
-                                            {/* [10/7] 상세보기 버튼 제거 — 카드가 문제 전체를 보여 줘 같은 문제를 크게 띄우는 것뿐이었다(사용자) */}
-                                            {/* [10/6] 검토 화면에서도 해설보기 — 예전엔 검색 화면에서만 보여 '해설보기가 어디 갔냐'(사용자) */}
-                                            <div className="flex items-center gap-2 transition-opacity" data-no-drag="true">
-                                                <button
-                                                    aria-label={`${idx+1}번 문항 오류 제보`} title="오류 제보"
-                                                    className="question-action"
-                                                    onClick={(e) => { e.stopPropagation(); if (!user) { setShowLoginGate('solution'); return; } setReportQuestion(q); }}
-                                                >
-                                                    <AlertTriangle size={12} />
-                                                    <span className="hidden sm:inline">오류</span>
-                                                </button>
-                                                <button
-                                                    aria-label={`${idx+1}번 문항 해설보기`}
-                                                    className="question-action"
-                                                    onClick={(e) => { e.stopPropagation(); if (!user) { setShowLoginGate('solution'); return; } setSolutionTarget(q); }}
-                                                >
-                                                    <FileText size={12} />
-                                                    해설보기
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
+                                    <QuestionCard
+                                        q={q}
+                                        idx={idx}
+                                        review={viewMode === 'review'}
+                                        inCart={!!inCart}
+                                        picked={selectedReviewIds.has(q.id)}
+                                        reviewLabel={reviewLabel}
+                                        similarCount={similarCount}
+                                        dragging={draggingIndex === idx}
+                                        isLast={viewMode === 'review' && idx === cart.length - 1}
+                                        isAdmin={isAdmin}
+                                        unitMove={isAdmin ? unitMoves[q.id] : undefined}
+                                        moveOpen={moveUnitId === q.id}
+                                        moveSelRef={moveSelRef}
+                                        onToggleCart={cardToggleCart}
+                                        onTogglePick={cardTogglePick}
+                                        onDragStart={cardDragStart}
+                                        onDragOver={cardDragOver}
+                                        onDragEnd={cardDragEnd}
+                                        onMoveOpen={setMoveUnitId}
+                                        onMoveUnit={cardMoveUnit}
+                                        onLadder={cardLadder}
+                                        onSimilar={cardSimilar}
+                                        onSimilarWarm={cardSimilarWarm}
+                                        onReport={cardReport}
+                                        onSolution={cardSolution}
+                                        onRetryImages={cardRetryImages}
+                                        onMoveInCart={cardMoveInCart}
+                                    />
                                     )}
                                     </Fragment>
                                 );
@@ -2616,19 +2456,19 @@ export default function QuestionBankPage() {
                         onReport={user ? () => setReportQuestion(solutionTarget) : undefined}
                     />
                 )}
-                <ReportModal isOpen={!!reportQuestion} onClose={() => setReportQuestion(null)} user={user} kind="question"
-                    examGroup={reportQuestion ? { key: `question:${reportQuestion.id}`, title: `${reportQuestion.school || ''} ${reportQuestion.year || reportQuestion.exam_year || ''}년 ${reportQuestion.grade || ''} ${reportQuestion.semester || ''} ${reportQuestion.subject || ''} ${reportQuestion.question_number ? `${reportQuestion.question_number}번` : ''}`.replace(/\s+/g, ' ').trim() } : null} />
+                {reportMounted.current && <ReportModal isOpen={!!reportQuestion} onClose={() => setReportQuestion(null)} user={user} kind="question"
+                    examGroup={reportQuestion ? { key: `question:${reportQuestion.id}`, title: `${reportQuestion.school || ''} ${reportQuestion.year || reportQuestion.exam_year || ''}년 ${reportQuestion.grade || ''} ${reportQuestion.semester || ''} ${reportQuestion.subject || ''} ${reportQuestion.question_number ? `${reportQuestion.question_number}번` : ''}`.replace(/\s+/g, ' ').trim() } : null} />}
 
             </div>
 
-            <UploadModal
+            {uploadMounted.current && <UploadModal
                 isOpen={isUploadModalOpen}
                 onClose={() => setIsUploadModalOpen(false)}
                 user={user}
                 regions={[]}
                 districtsMap={{}}
                 schoolsMap={{}}
-            />
+            />}
 
             {similarBase && (
                 <DuplicateCheckModal
@@ -2673,12 +2513,7 @@ export default function QuestionBankPage() {
         </div >
 
         {/* Toast 알림 UI */}
-        {toastMessage && (
-            <div className="rd rd-qb-toast">
-                <span aria-hidden="true" className={`rd-qb-toast-dot${toastType === 'success' ? ' is-success' : toastType === 'error' ? ' is-error' : ''}`} />
-                <span>{toastMessage}</span>
-            </div>
-        )}
+        <QbToast ref={toastRef} />
         </>
     );
 }

@@ -96,6 +96,8 @@ export async function passStatus(user: { id: string; email?: string | null }): P
             if ((data || []).length < 1000) return rows;
         }
     };
+    // [12/22] 「최근 30분 방문자」 조회는 아래 네 조회와 무관하다 → 같이 출발시킨다(전에는 네 조회가 끝난 뒤 따로 한 왕복). 실패하면 전처럼 null.
+    const viewersTask = recentViewers().catch(() => null);
     const [buys, other, uses, failed] = await Promise.all([
         // '*' also retains frozen periods if SQL commits during a negative
         // capability cache; the deployed table works before these columns exist.
@@ -107,7 +109,7 @@ export async function passStatus(user: { id: string; email?: string | null }): P
             ? 'feature, title, created_at, qb_sheet_purchase_id, qb_once_purchase_id, qb_exam_purchase_id' : '*').eq('user_id', user.id).in('feature', PLAN_FEATURES)),
         all(() => sb.from('pdf_jobs').select('id').eq('user_id', user.id).eq('status', 'error').eq('hwp_ready', false).eq('pdf_delivered', false)),
     ]);
-    const [offer, viewers] = await Promise.all([currentOffer(), recentViewers().catch(() => null)]);
+    const [offer, viewers] = await Promise.all([currentOffer(), viewersTask]);
     const until = passUntilFrom(buys || []);
     const active = !!until && until.getTime() > Date.now();
     const access = computeAccess(other || [], uses || [], new Set((failed || []).map(f => f.id)));

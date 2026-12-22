@@ -22,9 +22,20 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     const { data: job } = await admin.from('pdf_jobs').select('*').eq('id', params.id).eq('user_id', user.id).single();
     if (!job || job.user_id !== user.id) return NextResponse.json({ error: '찾을 수 없습니다.' }, { status: 404 });
     if (bundleExpired(job)) return NextResponse.json({ status: 'error', error: PLAN_COPY.expired }, { status: 410 });
-    if (['print', 'predict'].includes(job.kind)) try {
-        await assertJobReceipt(user, job);
-        if (job.question_ids?.length) await assertBundleQuestions(job.question_ids);
+    // [12/22] 만드는 중(pending·working)에는 내줄 파일이 없으므로 영수증·권한·문항 확인을 하지 않는다 — 화면이 2초마다 묻는데 그때마다 조회 4~5번이 돌았다(25초 작업이면 13번).
+    //   파일 주소를 내주는 done, 그리고 error 일 때는 전과 똑같이 확인한다(아래 sign 도 주소마다 권한을 다시 본다). 본인 작업인지는 위에서 이미 확인했다.
+    const inProgress = job.status === 'pending' || job.status === 'working';
+    // [12/22] 취소·환불 표시는 이미 읽은 행에 있어 조회 없이 알 수 있다 → 만드는 중에도 전처럼 바로 알린다(assertBundleDelivery 의 첫 검사와 같은 문구·상태).
+    if (inProgress && ['print', 'predict'].includes(job.kind) && job.revoked_at)
+        return NextResponse.json({ status: 'error', error: '취소·환불된 이용권으로 만든 묶음입니다.' }, { status: 403 });
+    if (!inProgress && ['print', 'predict'].includes(job.kind)) try {
+        // [12/22] 영수증·권한 확인과 문항 확인은 서로 무관 → 동시에. 오류는 예전 순서(영수증·권한 → 문항)대로 낸다.
+        const [receipt, questions] = await Promise.allSettled([
+            assertJobReceipt(user, job),
+            job.question_ids?.length ? assertBundleQuestions(job.question_ids) : Promise.resolve(),
+        ]);
+        if (receipt.status === 'rejected') throw receipt.reason;
+        if (questions.status === 'rejected') throw questions.reason;
     }
     catch (e: any) { return NextResponse.json({ status: 'error', error: e.message }, { status: e instanceof BundleError ? e.status : 503 }); }
     if (job.status === 'done') {

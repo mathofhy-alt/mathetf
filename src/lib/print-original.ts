@@ -82,13 +82,20 @@ export function findOriginals(verbatim: string, stems: { id: string; stem: strin
 }
 
 const numBags = new WeakMap<object, { id: string; b: Bag }[]>();
+// [12/22] 풀마다 한 번만 만드는 숫자 묶음 — screenByNumbers 와 screen(숫자 갈래)이 같이 쓴다
+function numBagsOf(pool: [string, string, string?][]): { id: string; b: Bag }[] {
+    let rows = numBags.get(pool);
+    if (!rows) { rows = pool.map(([id, , ns]) => ({ id, b: bag((ns || '').split(' ').filter(Boolean)) })); numBags.set(pool, rows); }
+    return rows;
+}
+// [12/22] 한글 3글자 묶음을 숫자 하나로 — 한글 음절 11,172자라 세 자를 곱해도 2^53 안(약 1.39조)이라 겹치지 않는다
+const HANGUL_FIRST = 0xAC00, HANGUL_LAST = 0xD7A3, HANGUL_N = HANGUL_LAST - HANGUL_FIRST + 1;
+const gramKey = (a: number, b: number, c: number) => ((a - HANGUL_FIRST) * HANGUL_N + (b - HANGUL_FIRST)) * HANGUL_N + (c - HANGUL_FIRST);
 /** 숫자 묶음이 가까운 순 n개 id — 글이 짧은 계산 문제는 같은 문장이 수백 개라 글자로는 상위에 못 든다(11/5 「의 전개식에서 의 계수는?」) */
 export function screenByNumbers(verbatim: string, pool: [string, string, string?][], n: number): string[] {
     const nv = nums(verbatim);
     if (size(nv) < 5) return [];
-    let rows = numBags.get(pool);
-    if (!rows) { rows = pool.map(([id, , ns]) => ({ id, b: bag((ns || '').split(' ').filter(Boolean)) })); numBags.set(pool, rows); }
-    return rows.map((r) => ({ id: r.id, s: dice(nv, r.b) })).filter((x) => x.s >= 0.7).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.id);
+    return numBagsOf(pool).map((r) => ({ id: r.id, s: dice(nv, r.b) })).filter((x) => x.s >= 0.7).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.id);
 }
 
 /** 단원 전체 발문 [id, 글(수식 없음), 수식 숫자] 중 받아쓰기와 가까운 순 n개 id — 숫자 대조 전 1차 거르기.
@@ -97,7 +104,38 @@ export function screen(verbatim: string, pool: [string, string, string?][], n: n
     const gv = grams(verbatim), nv = nums(verbatim);
     const byText = size(gv) >= 5;
     if (!byText && size(nv) < 6) return [];
-    return pool.map(([id, text, ns]) => ({ id, s: byText ? dice(gv, grams(text || '')) : dice(nv, bag((ns || '').split(' ').filter(Boolean))) }))
+    // [12/22] 점수는 예전과 똑같이 내되(Dice = 2×겹침 ÷ (받아쓰기 묶음 수 + 발문 묶음 수)) 계산만 가볍게 한다.
+    //   예전엔 요청마다 풀의 모든 행(전체 풀이면 약 15만 행)에서 한글만 뽑은 새 문자열·3글자 조각·Map 을 다시 만들었다.
+    //   글 갈래: 받아쓰기의 3글자 묶음만 숫자 열쇠로 들고, 발문은 글자 코드를 한 번 훑으며 겹침을 센다(문자열·Map 을 새로 만들지 않음).
+    //   숫자 갈래: screenByNumbers 가 풀마다 한 번 만들어 두는 숫자 묶음(numBags)을 같이 쓴다(같은 식으로 만든 같은 묶음).
+    let scored: { id: string; s: number }[];
+    if (byText) {
+        const sizeV = size(gv);
+        const need = new Map<number, number>();   // 3글자 묶음(숫자 열쇠) → 칸 번호
+        const cap: number[] = [];                 // 칸마다 받아쓰기에 나온 횟수
+        gv.forEach((v, k) => { need.set(gramKey(k.charCodeAt(0), k.charCodeAt(1), k.charCodeAt(2)), cap.length); cap.push(v); });
+        const seen = new Int32Array(cap.length);
+        scored = pool.map(([id, text]) => {
+            const t = text || '';
+            seen.fill(0);
+            let a = 0, b = 0, h = 0, common = 0;   // a·b = 바로 앞 한글 두 자, h = 지금까지 한글 수
+            for (let i = 0; i < t.length; i++) {
+                const c = t.charCodeAt(i);
+                if (c < HANGUL_FIRST || c > HANGUL_LAST) continue;
+                h++;
+                if (h >= 3) {
+                    const slot = need.get(gramKey(a, b, c));
+                    if (slot !== undefined && seen[slot] < cap[slot]) { seen[slot]++; common++; }
+                }
+                a = b; b = c;
+            }
+            const total = sizeV + (h >= 3 ? h - 2 : 0);
+            return { id, s: total ? (2 * common) / total : 0 };
+        });
+    } else {
+        scored = numBagsOf(pool).map((r) => ({ id: r.id, s: dice(nv, r.b) }));
+    }
+    return scored
         .filter((x) => x.s >= (byText ? 0.5 : 0.6))
         .sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.id);
 }

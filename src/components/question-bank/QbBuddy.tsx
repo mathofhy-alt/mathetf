@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /**
  * 시험지출제 AI 시험지 도우미 '시그'(Σ) (10/11) — 화면 오른쪽 아래 캐릭터. 누르면 대화창이 열린다.
@@ -28,11 +28,16 @@ export function BuddyAvatar({ size = 36, mood = 'idle' }: { size?: number; mood?
 export default function QbBuddy({ open, onToggle, mood = 'idle' }: { open: boolean; onToggle: () => void; mood?: BuddyMood }) {
     const [hint, setHint] = useState(false);
 
-    // 미리 데우기 — 화면이 뜨고 잠시 뒤 챗봇 서버의 범위 준비를 해 둔다(첫 요청 17초 → 대화를 열 때쯤엔 준비 끝, AI 비용 0)
-    useEffect(() => {
-        const t = setTimeout(() => { fetch('/api/pro/chat-generate', { method: 'GET' }).catch(() => { }); }, 2000);
-        return () => clearTimeout(t);
-    }, []);
+    // 미리 데우기 — 챗봇 서버의 범위 준비를 해 둔다(첫 요청 17초 → 말을 다 적을 때쯤엔 준비 끝, AI 비용 0)
+    // [12/22] 화면이 뜰 때마다가 아니라 도우미에 다가갈 때(마우스를 올리거나·초점이 가거나·열 때) 한 번만 — 도우미 요청은 하루 몇 건인데
+    //   도우미를 안 여는 방문마다 서버가 식어 있으면 태그 전수 집계·유형 목록·범위 밖 목록 계산이 돌았다
+    const warmed = useRef(false);
+    const warm = () => {
+        if (warmed.current) return;
+        warmed.current = true;
+        fetch('/api/pro/chat-generate', { method: 'GET' }).catch(() => { });
+    };
+    useEffect(() => { if (open) warm(); }, [open]);
 
     // 처음 몇 번만 무엇을 하는 아이인지 말풍선으로(이 브라우저에서 3번)
     useEffect(() => {
@@ -47,11 +52,11 @@ export default function QbBuddy({ open, onToggle, mood = 'idle' }: { open: boole
     return (
         <div className={`qbb${open ? ' is-open' : ''}`}>
             {hint && !open && (
-                <button type="button" className="qbb-bubble" onClick={() => { setHint(false); onToggle(); }}>
+                <button type="button" className="qbb-bubble" onPointerEnter={warm} onFocus={warm} onClick={() => { setHint(false); onToggle(); }}>
                     말로 시험지 만들어 드릴게요!<small>“삼차함수 비율 30문항, 쉬운 것부터”</small>
                 </button>
             )}
-            <button type="button" className="qbb-btn" onClick={() => { setHint(false); onToggle(); }}
+            <button type="button" className="qbb-btn" onPointerEnter={warm} onFocus={warm} onClick={() => { setHint(false); onToggle(); }}
                 aria-label={open ? 'AI 시험지 도우미 닫기' : 'AI 시험지 도우미 열기 — 말로 시험지 만들기'} aria-expanded={open}>
                 {open
                     ? <span className={`qbb-stage is-mood-${mood}`} key={mood}><img src={SRC(BUTTON_MOOD[mood])} alt="" draggable={false} /></span>

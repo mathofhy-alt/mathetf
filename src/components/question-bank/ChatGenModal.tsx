@@ -23,13 +23,15 @@ const EXAMPLES = [
     '공통수학1 나머지정리 쉬운 문제 20개',
 ];
 
-export default function ChatGenModal({ open = true, onMood, onClose, onApply, selectedDbIds, scopeLabel, cartIds, excludedQuestionIds, includeOffCurriculum, maxCart }: {
+export default function ChatGenModal({ open = true, onMood, onClose, onApply, selectedDbIds, wholeCatalog = false, scopeLabel, cartIds, excludedQuestionIds, includeOffCurriculum, maxCart }: {
     open?: boolean;             // 닫아도 대화를 남기려고 숨기기만 한다
     onMood?: (m: BuddyMood) => void;   // 캐릭터 표정 — 고르는 중 / 다 담음
     onClose: () => void;
     /** 새 문항을 담는다. replaceIds = 이 창이 직전에 담았던 문항(빼고 담는다). 실제로 담긴 수를 돌려준다 */
     onApply: (questions: any[], replaceIds: string[]) => number;
     selectedDbIds: string[];
+    /** [12/22] selectedDbIds 가 「쓸 수 있는 자료 전부」일 때 true 로 넘기면 id 목록(5천여 개, 메시지마다 약 224KB) 대신 표시 하나만 보낸다 — 서버가 같은 목록으로 채운다(검색의 whole 과 같은 방식) */
+    wholeCatalog?: boolean;
     scopeLabel: string;         // '전체 출제자료' · '출제자료 N개'
     cartIds: string[];
     excludedQuestionIds: string[];
@@ -85,7 +87,7 @@ export default function ChatGenModal({ open = true, onMood, onClose, onApply, se
             const res = await fetch('/api/pro/chat-generate', {
                 method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    messages: history, lastPlan: lastPlan.current, selectedDbs: selectedDbIds,
+                    messages: history, lastPlan: lastPlan.current, ...(wholeCatalog ? { selectedDbs: [], whole: true } : { selectedDbs: selectedDbIds }),
                     excludedQuestionIds: [...excludedQuestionIds, ...keep], includeOffCurriculum,
                     maxCount: Math.max(1, maxCart - keep.length),
                     // [12/10] '6번 빼', '이 상태에 15문제 추가' — 담아 둔 문항을 통째로 갈지 않고 고치려면 서버가 알아야 한다
@@ -161,7 +163,7 @@ export default function ChatGenModal({ open = true, onMood, onClose, onApply, se
                 {msgs.length === 0 && (
                     <div className="rd-chatgen-empty">
                         {EXAMPLES.map(ex => <button key={ex} type="button" className="rd-chip-opt" onClick={() => send(ex)}>{ex}</button>)}
-                        <p className="rd-help" style={{ margin: '6px 0 0' }}>담은 뒤 "더 어렵게", "10개만", "모자라면 채워 줘"처럼 이어서 고칠 수 있어요.</p>
+                        <p className="rd-help" style={{ margin: '6px 0 0' }}>담은 뒤 &quot;더 어렵게&quot;, &quot;10개만&quot;, &quot;모자라면 채워 줘&quot;처럼 이어서 고칠 수 있어요.</p>
                     </div>
                 )}
                 {msgs.map((m, i) => m.role === 'assistant'

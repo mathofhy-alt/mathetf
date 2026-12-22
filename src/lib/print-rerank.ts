@@ -44,6 +44,8 @@ export async function rerankCandidates(
         });
         if (!res.ok) throw new Error(`Gemini ${res.status}`);
         const data = await res.json();
+        // [12/22] 사용량 기록(사진 읽기와 같은 이유)
+        if (data?.usageMetadata) console.log('[print/rerank] usage', JSON.stringify(data.usageMetadata).slice(0, 400));
         const out = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
         const pick = JSON.parse(out.replace(/^```(json)?\n?/i, '').replace(/\n?```$/i, '').trim())?.pick;
         if (!Array.isArray(pick)) return null;

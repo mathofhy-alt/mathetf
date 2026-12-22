@@ -69,6 +69,8 @@ ${TAG_LINES}`;
         return res.json();
     };
     const data = await call().catch((e) => { if (e?.noRetry) throw e; return call(); });
+    // [12/22] 사용량 기록 — 지시문에 태그 목록(약 9,800자)이 매번 실리는데 구글 자동 캐시가 걸리는지 알 기록이 없었다(입력·캐시 적중·생각 토큰)
+    if (data?.usageMetadata) console.log('[print/vision] usage', JSON.stringify(data.usageMetadata).slice(0, 400));
     const out = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
     let p: any = {};
     try { p = JSON.parse(out.replace(/^```(json)?\n?/i, '').replace(/\n?```$/i, '').trim()); } catch { }

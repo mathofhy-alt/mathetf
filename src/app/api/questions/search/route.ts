@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { sameSeatSubjects } from '@/lib/curriculum';
 import { NextRequest, NextResponse } from 'next/server';
 import { memberOnly } from '@/lib/requireMember';
@@ -6,6 +7,7 @@ import { resolveRequestScope, wholeCatalogIneligible, wholeWithPrivateSources } 
 import { typeDefinitionKey, type TypeDefinitions } from '@/lib/questions/type-groups';
 import { canSeeSolutions } from '@/lib/questions/imageAccess';
 import { loadCardImages } from '@/lib/questions/cardImages';
+import { makeRateLimiter } from '@/lib/questions/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +17,7 @@ export const dynamic = 'force-dynamic';
  * 문제 검색 전용 서버 라우트.
  * - questions/question_images 테이블의 RLS를 잠근 뒤, 콘텐츠는 오직 이 서버 라우트를 통해서만 나간다.
  * - 서비스 롤로 실행되므로 RLS를 우회하지만, 페이지 크기 상한 + IP 속도제한으로 "원클릭 전체 덤프"를 막는다.
- * - 검색/맛보기는 비로그인도 가능 (성장 우선). 단 대량 스크래핑은 제한.
+ * - [10/26] 로그인한 회원만(memberOnly). 대량 스크래핑은 쪽 상한·속도 제한으로 막는다. (12/22: 「비로그인도 가능」이라던 옛 설명을 고침)
  *
  * 기존 client fetchQuestions(question-bank/page.tsx)의 쿼리 로직을 그대로 서버로 옮긴 것.
  */
@@ -60,21 +62,15 @@ async function getTypeDefinitions(supabase: ReturnType<typeof createAdminClient>
 
 // ── 경량 IP 속도제한 (best-effort, 인스턴스 단위) ──
 // 사람은 절대 안 걸리고 봇만 걸리는 수준. 운영 강화 시 Upstash/Redis 권장.
-const RATE_WINDOW_MS = 60_000;
-const RATE_MAX = 40; // 분당 검색 요청 수
-const hits: Map<string, { count: number; resetAt: number }> = (globalThis as any).__qsearch_hits || new Map();
-(globalThis as any).__qsearch_hits = hits;
+// [12/22] 같은 함수가 세 라우트에 복사돼 있어 lib/questions/rateLimit 로 모았다. 한도(분당 40)·기억 이름은 그대로.
+const rateLimited = makeRateLimiter('__qsearch_hits', 40);
 
-function rateLimited(ip: string): boolean {
-    const now = Date.now();
-    const rec = hits.get(ip);
-    if (!rec || now > rec.resetAt) {
-        hits.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-        return false;
-    }
-    rec.count++;
-    return rec.count > RATE_MAX;
-}
+// [12/22] 「전체」 검색의 정확한 개수 기억(5분). 제외 문항이 없고 전용 교재가 안 섞인 전체 검색의 개수는 누구에게나 같은 값이고 자료 등록 때만 바뀌는데,
+//   회원마다·검색마다 공개 문항 전부를 다시 셌다(개수만 0.55~0.6초, 12/5 실측). 단원 목록(10분 기억)과 같은 수준의 늦음이고, 화면은 1,000 넘으면 「약 N문항」으로 보여 준다.
+//   인스턴스 메모리라 인스턴스마다 따로다. 단원 목록·범위 밖 목록의 기억 칸(fastScope memo 200칸)을 밀어내지 않게 칸을 따로 둔다.
+const COUNT_TTL_MS = 5 * 60_000;
+const countMemo: Map<string, { at: number; count: number }> = (globalThis as any).__qsearch_counts || new Map();
+(globalThis as any).__qsearch_counts = countMemo;
 
 export async function POST(req: NextRequest) {
     const denied = await memberOnly(); if (denied) return denied;   // [10/26] 비로그인 차단
@@ -97,7 +93,7 @@ export async function POST(req: NextRequest) {
 
     const {
         selectedDbs = [],          // 선택된 DB 메타데이터 배열 (카탈로그 정보, 비민감)
-        purchasedDbsCount = 0,     // 전체 가용 DB 수 (isAllSelected 판단용)
+        // (purchasedDbsCount 는 화면이 보내지만 받기만 하고 쓰지 않던 값이라 12/22 에 뺐다)
         excludedQuestionIds = [],  // 중복출제 방지용 제외 ID
         advancedFilters = null,    // 단원/개념/난이도/과목/키워드
         page = 1,
@@ -122,7 +118,7 @@ export async function POST(req: NextRequest) {
     const wholeRequest = whole === true;
     try { resolved = await resolveRequestScope(wholeRequest ? [] : selectedDbs, advancedFilters?.mockSlug, wholeRequest); }
     catch (e) { return NextResponse.json({ success: false, error: (e as Error).message }, { status: 400 }); }
-    const { catalog, scope, requested } = resolved;
+    const { catalog, requested } = resolved;   // [12/22] scope 는 아래에서 쓸 때 읽는다 — 전체 빠른 길에서는 규칙을 만들지 않는다(fastScope)
     // [성능 2026-10-01] '전체' 선택이면 범위 계산(자료 2,212개 규칙 대조) 대신
     // 범위 밖 문항(~560개, 30분 캐시)만 빼는 question_bank_all 로 간다. 결과 문항 집합은 같다.
     // 새 SQL 함수가 아직 없으면 null → 아래에서 예전 question_bank_candidates 로 간다.
@@ -157,14 +153,14 @@ export async function POST(req: NextRequest) {
         const withTypes = typed && typeSort;
         let query = (typed
             ? supabase.rpc('question_bank_typed', {
-                p_scope: wholeExcluded ? [] : scope,   // 전체면 범위 규칙(433KB)은 안 쓴다 — 보내지 않는다
+                p_scope: wholeExcluded ? [] : resolved.scope,   // 전체면 범위 규칙(433KB)은 안 쓴다 — 보내지 않는다
                 p_excluded: wholeExcluded ? [...wholeExcluded, ...userExcluded] : userExcluded,
                 p_all: !!wholeExcluded,
                 ...(alsoSources ? { p_also_sources: alsoSources } : {}),
             }, countOptions)
             : wholeExcluded && !alsoSources   // 옛 길: question_bank_all 은 공개 문항만 — 전용 교재가 섞였으면 범위 길로
                 ? supabase.rpc('question_bank_all', { p_excluded: [...wholeExcluded, ...userExcluded] }, countOptions)
-                : supabase.rpc('question_bank_candidates', { p_scope: scope, p_excluded: userExcluded }, countOptions))
+                : supabase.rpc('question_bank_candidates', { p_scope: resolved.scope, p_excluded: userExcluded }, countOptions))
             .select(countMode ? 'id' : withTypes ? `${SELECT_COLS}, type_sort, type_code` : SELECT_COLS)
             // private = 회원 전용 개인DB(10/6). 범위 함수가 그 회원 범위(sources 직접 지정)에서만 내주므로 여기선 통과시킨다
             .in('work_status', ['sorted', 'private']);
@@ -228,9 +224,19 @@ export async function POST(req: NextRequest) {
     try {
         const typed = Date.now() >= typedRpcMissingUntil;
         const isCountOnly = countOnly === true;
+        // [12/22] 누구에게나 같은 개수(전체 · 제외 문항 없음 · 전용 교재 안 섞임)만 기억한다. 열쇠 = 조건 전부 + 범위 밖 목록 + 부른 함수 종류.
+        const countKey = isCountOnly && wholeExcluded && !alsoSources && userExcluded.length === 0
+            ? createHash('sha1').update(JSON.stringify([advancedFilters ?? null, wholeExcluded])).digest('hex')
+            : null;
+        if (countKey) {
+            const hit = countMemo.get(`${typed ? 't' : 'o'}:${countKey}`);
+            if (hit && Date.now() - hit.at < COUNT_TTL_MS) return NextResponse.json({ success: true, count: hit.count, countIsEstimate: hit.count > 1000 });
+        }
+        let usedTyped = typed;
         let result = await buildQuery(typed, isCountOnly);
         if (typed && result.error && isMissingTypedRpc(result.error)) {
             typedRpcMissingUntil = Date.now() + TYPE_CACHE_MS;
+            usedTyped = false;
             result = await buildQuery(false, isCountOnly);
         }
         const { data, error, count } = result;
@@ -241,7 +247,13 @@ export async function POST(req: NextRequest) {
                 { status: 500 }
             );
         }
-        if (isCountOnly) return NextResponse.json({ success: true, count: count ?? 0, countIsEstimate: (count ?? 0) > 1000 });
+        if (isCountOnly) {
+            if (countKey && typeof count === 'number') {
+                countMemo.set(`${usedTyped ? 't' : 'o'}:${countKey}`, { at: Date.now(), count });
+                if (countMemo.size > 300) countMemo.delete(countMemo.keys().next().value as string);
+            }
+            return NextResponse.json({ success: true, count: count ?? 0, countIsEstimate: (count ?? 0) > 1000 });
+        }
         const allTypeDefs = data?.some(q => q.type_code) ? await getTypeDefinitions(supabase) : {};
         const typeDefs: TypeDefinitions = {};
         for (const q of data || []) {
@@ -259,12 +271,18 @@ export async function POST(req: NextRequest) {
         //   그림 단계가 2초를 넘기면(DB 가 느린 순간) 기다리지 않고 문항만 먼저 내준다 — 예전처럼 카드가 그림 때문에 늦어지지 않게.
         let images: Record<string, any[]> | null = null;
         if (rows.length) {
+            // [12/22] 2초를 넘겨 포기하면 그림 조회도 끊는다 — 전에는 결과만 버리고 서버 일은 끝까지 돌았고, 화면이 같은 그림을 다시 요청해 DB 가 느린 순간에 일이 겹쳤다.
+            //   비공개 확인도 방금 받은 행(work_status·source_db_id)으로 한다 — 같은 문항을 한 번 더 조회하지 않는다(거르는 규칙은 loadCardImages 그대로).
+            const giveUp = new AbortController();
+            let timer: ReturnType<typeof setTimeout> | undefined;
             try {
                 images = await Promise.race([
-                    loadCardImages(supabase, rows.map(q => String(q.id)), { withSolutions: solutionsAllowed }),
-                    new Promise<null>(resolve => setTimeout(() => resolve(null), 2000)),
+                    loadCardImages(supabase, rows.map(q => String(q.id)), { withSolutions: solutionsAllowed, signal: giveUp.signal,
+                        known: rows.map(q => ({ id: String(q.id), work_status: (q.work_status ?? null) as string | null, source_db_id: (q.source_db_id ?? null) as string | null })) }),
+                    new Promise<null>(resolve => { timer = setTimeout(() => { resolve(null); giveUp.abort(); }, 2000); }),
                 ]);
             } catch (e) { console.error('[questions/search] images:', (e as Error)?.message); }
+            finally { clearTimeout(timer); }
         }
         return NextResponse.json({ success: true, data: rows, typeDefs,
             count: wantCount ? (count ?? 0) : firstPageIsAll ? rows.length : null, countIsEstimate: wantCount && (count ?? 0) > 1000,

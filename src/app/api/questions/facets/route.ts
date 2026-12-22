@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSiteStats } from '@/lib/stats';
+import { memberOnly } from '@/lib/requireMember';
 import { cachedFacets, isWholeCatalog, resolveRequestScope } from '@/lib/questions/fastScope';
 
 export const dynamic = 'force-dynamic';
@@ -33,19 +34,27 @@ export async function POST(req: NextRequest) {
     }
 
     const selectedDbs = Array.isArray(body?.selectedDbs) ? body.selectedDbs : [];
-    const purchasedDbsCount = Number(body?.purchasedDbsCount) || 0;
+    // [12/22] 「쓸 수 있는 자료 전부」는 검색(search 라우트, 12/5)처럼 whole 표시로 받는다 — 화면이 자료 id 약 7천 개(278KB)를 올려 보내지 않아도 된다.
+    //   서버가 아는 목록으로 채우므로 올려 보낸 id 와 같은 집합이고 권한이 넓어지지 않는다. 옛 화면(id 를 그대로 보냄)도 그대로 받는다.
+    //   (purchasedDbsCount 는 읽기만 하고 쓰지 않던 값이라 읽지 않는다 — 화면이 보내도 무시된다)
+    const whole = body?.whole === true;
+    // [12/22] whole 은 로그인한 회원만 받는다 — 전에는 전체 목록을 받으려면 자료 id 를 알아야 했는데(자료 목록은 비로그인에 안 내려간다), whole 한 줄로 그 문턱이 없어지지 않게.
+    //   id 를 보내는 옛 길은 전과 같다(로그인 확인 없음 그대로).
+    if (whole) { const denied = await memberOnly(); if (denied) return denied; }
     // [교과외] 검색(search 라우트)과 같은 기준이어야 사이드바 옵션 = 실제 결과가 맞는다.
     const includeOffCurriculum = body?.includeOffCurriculum === true;
-    if (selectedDbs.length === 0) {
+    if (selectedDbs.length === 0 && !whole) {
         return NextResponse.json({ success: true, data: [] });
     }
 
     let resolved;
-    try { resolved = await resolveRequestScope(selectedDbs, body.mockSlug); }
+    try { resolved = await resolveRequestScope(whole ? [] : selectedDbs, body.mockSlug, whole); }
     catch (e) { return NextResponse.json({ success: false, error: (e as Error).message }, { status: 400 }); }
     // [성능 2026-10-01] '전체' 선택 시 16초 걸리던 단원목록 → 범위 밖 문항만 제외 + 범위별 10분 캐시
     try {
-        const data = await cachedFacets(resolved.catalog, resolved.scope, isWholeCatalog(resolved.catalog, selectedDbs, body.mockSlug), includeOffCurriculum);
+        // [12/22] 전체 빠른 길이면 범위 규칙을 만들지 않는다(cachedFacets 가 대체 길에서만 읽는다 — 그래서 scope 를 늦게 넘긴다)
+        const isWhole = isWholeCatalog(resolved.catalog, resolved.requested, body.mockSlug);
+        const data = await cachedFacets(resolved.catalog, () => resolved.scope, isWhole, includeOffCurriculum);
         return NextResponse.json({success:true,data});
     } catch (e) {
         console.error('[questions/facets POST] error:', (e as Error).message);

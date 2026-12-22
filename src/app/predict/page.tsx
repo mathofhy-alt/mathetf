@@ -22,19 +22,34 @@ export const metadata: Metadata = {
 export default async function PredictPage() {
     // 문항 데이터가 있는 학교(=예상문제 잘 나오는 학교) 목록
     let richSchools: string[] = [];
+    // [12/22] 빌드 때는 예전처럼 실패해도 넘어간다(배포가 DB 한 번 삐끗한 것으로 깨지지 않게).
+    //   운영 중 재생성(1시간마다)에서 실패하면 던진다 — 던지면 Next 가 직전 화면을 그대로 두고 다음 방문 때 다시 만든다.
+    //   전에는 중간에 한 번 실패하면 앞부분 학교만 담긴 목록(또는 빈 목록)이 1시간 동안 굳어 자동완성에서 학교가 빠졌다.
+    const building = process.env.NEXT_PHASE === 'phase-production-build';
     try {
         const admin = createAdminClient();
         const set = new Set<string>();
-        let from = 0;
-        while (true) {
-            const { data, error } = await admin.from('questions').select('school').eq('work_status', 'sorted').range(from, from + 999);
-            if (error || !data || data.length === 0) break;
-            data.forEach((r: any) => { if (r.school) set.add(r.school); });
-            if (data.length < 1000) break;
-            from += 1000;
+        // [12/22] DB 함수 predict_school_list(supabase/migrations/20261222_print-predict_predict_helpers.sql)가 있으면 한 번에 받는다.
+        //   전에는 공개 문항 약 15만 행의 school 열을 1,000행씩 약 150번 차례로 읽었다. 함수가 아직 없거나 실패하면 아래 옛 방식 그대로.
+        const { data: listed, error: listError } = await admin.rpc('predict_school_list');
+        if (!listError && Array.isArray(listed) && listed.length) {
+            for (const s of listed as any[]) if (s && typeof s === 'string') set.add(s);
+        } else {
+            let from = 0;
+            while (true) {
+                const { data, error } = await admin.from('questions').select('school').eq('work_status', 'sorted').range(from, from + 999);
+                if (error && !building) throw error;
+                if (error || !data || data.length === 0) break;
+                data.forEach((r: any) => { if (r.school) set.add(r.school); });
+                if (data.length < 1000) break;
+                from += 1000;
+            }
         }
         richSchools = Array.from(set).sort((a, b) => a.localeCompare(b, 'ko'));
-    } catch { richSchools = []; }
+    } catch (e) {
+        if (!building) throw e;
+        richSchools = [];
+    }
 
     // [PERF] 로그인 여부는 PredictClient가 클라이언트에서 확인 — 쿠키를 읽지 않아야 revalidate(ISR)가 실제로 동작
     return (

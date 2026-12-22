@@ -21,6 +21,8 @@ interface DuplicateCheckModalProps {
     preselected?: string[];
     /** 아무것도 안 골라도 확인을 누를 수 있다 */
     allowEmpty?: boolean;
+    /** [12/22] 부모가 미리 받아 둔 보관함 목록(/api/storage/folders?mode=all&folderType=exam 응답) — 주면 열자마자 그리고 다시 받지 않는다. 안 주면 전처럼 열 때 받는다 */
+    initialData?: any;
 }
 
 export default function DuplicateCheckModal({
@@ -28,7 +30,7 @@ export default function DuplicateCheckModal({
     title = '중복 소스 체크',
     sub = '이전에 만든 시험지를 고르면 그 시험지에 쓴 문제는 검색에서 빠집니다. 여러 개 고를 수 있습니다.',
     note = '선택한 시험지들에 사용된 문제는 검색 결과에서 자동으로 제외됩니다.',
-    confirmLabel = '확인 및 제외', skipLabel = '건너뛰기', preselected, allowEmpty = false,
+    confirmLabel = '확인 및 제외', skipLabel = '건너뛰기', preselected, allowEmpty = false, initialData,
 }: DuplicateCheckModalProps) {
     const [selected, setSelected] = useState<string[]>([]);
     const [busy, setBusy] = useState(false);
@@ -45,10 +47,11 @@ export default function DuplicateCheckModal({
         setBusy(true);
         try {
             // 열어 본 폴더만 목록을 갖고 있으니, 고른 시험지의 문항 목록은 한 번에 다시 읽는다(본인 것만 보임)
-            const { data, error } = await createClient().from('user_items').select('id, name, details').in('id', selected);
+            // [12/22] 문항 목록(question_ids)만 읽는다 — details 통째로는 「전체 자료」로 저장한 시험지 한 장이 최대 368KB 였다(고른 자료 id 전부가 들어 있음)
+            const { data, error } = await createClient().from('user_items').select('id, name, question_ids:details->question_ids').in('id', selected);
             if (error) throw error;
             const ids = new Set<string>();
-            (data || []).forEach((e: any) => (e.details?.question_ids || []).forEach((q: any) => {
+            (data || []).forEach((e: any) => (e.question_ids || []).forEach((q: any) => {
                 const id = typeof q === 'string' ? q : q?.id;
                 if (id) ids.add(id);
             }));
@@ -81,6 +84,7 @@ export default function DuplicateCheckModal({
                         <FolderExplorer
                             filterType="exam"
                             picker
+                            initialData={initialData}
                             onItemSelect={toggle}
                             onGroupSelect={(items, select) => {
                                 const ids = items.filter(i => i.type === 'saved_exam').map(i => i.id);

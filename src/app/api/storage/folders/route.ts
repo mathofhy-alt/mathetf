@@ -23,6 +23,23 @@ async function getFolderSubtreeIds(supabase: any, userId: string, rootId: string
     return result;
 }
 
+// [12/22] 시험지 목록에는 details 를 통째로 싣지 않는다 — 「전체 자료」로 저장한 시험지는 details 한 줄이 최대 368KB(고른 자료 id 전부)였다.
+//   화면이 목록에서 읽는 것은 「비슷한 문제로」의 question_ids 뿐이라 그것과 작은 값 몇 개만 골라 details 모양으로 돌려준다.
+//   (재편집·중복 체크·이어 만들기는 누를 때 그 시험지 한 줄을 따로 읽는다)
+const ITEM_COLS = 'id, folder_id, type, name, reference_id, details, created_at';
+const EXAM_ITEM_COLS = 'id, folder_id, type, name, reference_id, created_at, d_question_ids:details->question_ids, d_question_count:details->question_count, d_file_bytes:details->file_bytes, d_pdf_only:details->pdf_only';
+function slimExamItems(rows: any[] | null | undefined): any[] {
+    return (rows || []).map((r: any) => {
+        const { d_question_ids, d_question_count, d_file_bytes, d_pdf_only, ...rest } = r;
+        const details: any = {};
+        if (d_question_ids != null) details.question_ids = d_question_ids;
+        if (d_question_count != null) details.question_count = d_question_count;
+        if (d_file_bytes != null) details.file_bytes = d_file_bytes;
+        if (d_pdf_only != null) details.pdf_only = d_pdf_only;
+        return { ...rest, details };
+    });
+}
+
 export async function GET(req: NextRequest) {
     try {
         const supabase = createClient();
@@ -44,20 +61,26 @@ export async function GET(req: NextRequest) {
                 .eq('user_id', user.id)
                 .eq('type', 'saved_exam')
                 .in('folder_id', folderIds);
-            const { count: totalCount } = await supabase
-                .from('user_items')
-                .select('*', { count: 'exact', head: true })
-                .eq('user_id', user.id)
-                .in('folder_id', folderIds);
-            return NextResponse.json({ examCount: examCount || 0, totalCount: totalCount || 0 });
+            // [12/22] 전체 항목 수(totalCount)는 화면이 쓰지 않아 세지 않는다(왕복 1회 절감)
+            return NextResponse.json({ examCount: examCount || 0 });
         }
 
         // 0. Fetch Mock Exam IDs to globally exclude them from personal folders
-        const { data: mockExamsGlobal } = await supabase
-            .from('exam_materials')
-            .select('id')
-            .eq('exam_type', '모의고사');
-        const mockExamIds = new Set(mockExamsGlobal?.map((m: any) => m.id) || []);
+        // [12/22] 시험지 창(folderType=exam)에서는 건너뛴다 — 저장 시험지의 reference_id 는 파일 id 라 모의고사 자료 id 와 겹칠 수 없는데,
+        //   요청마다 exam_materials 2.4만 행을 훑어 id 588개를 먼저 받아 오느라 본 조회 앞에 왕복이 하나 더 붙었다
+        const examOnly = folderType === 'exam';
+        const treeOnly = examOnly && searchParams.get('treeOnly') === '1';     // 저장 위치 창: 폴더 나무만
+        const itemsOnly = examOnly && searchParams.get('itemsOnly') === '1';   // 폴더 열기: 그 폴더의 시험지만
+        const mockExamIds = new Set<string>();
+        if (!examOnly) {
+            const { data: mockExamsGlobal } = await supabase
+                .from('exam_materials')
+                .select('id')
+                .eq('exam_type', '모의고사');
+            for (const m of mockExamsGlobal || []) mockExamIds.add((m as any).id);
+        }
+        const itemCols = examOnly ? EXAM_ITEM_COLS : ITEM_COLS;
+        const shape = (rows: any[] | null | undefined) => examOnly ? slimExamItems(rows) : (rows || []);
 
         // 1. Prepare Base Queries with Selective Select
         let folderQuery = supabase
@@ -65,9 +88,9 @@ export async function GET(req: NextRequest) {
             .select('id, name, parent_id, folder_type')
             .eq('user_id', user.id);
 
-        let itemQuery = supabase
+        let itemQuery = (supabase
             .from('user_items')
-            .select('id, folder_id, type, name, reference_id, details, created_at')
+            .select(itemCols) as any)
             .eq('user_id', user.id);
 
         // 2. Apply folderType Filter
@@ -91,9 +114,9 @@ export async function GET(req: NextRequest) {
             if (folderType && folderType !== 'all') treeQuery = treeQuery.eq('folder_type', folderType);
 
             // Fetch root items specifically
-            const rootItemQuery = supabase
+            const rootItemQuery = (supabase
                 .from('user_items')
-                .select('id, folder_id, type, name, reference_id, details, created_at')
+                .select(itemCols) as any)
                 .eq('user_id', user.id)
                 .is('folder_id', null)
                 .order('created_at', { ascending: false });
@@ -101,10 +124,11 @@ export async function GET(req: NextRequest) {
             if (folderType && folderType === 'exam') rootItemQuery.eq('type', 'saved_exam');
             else if (folderType && folderType === 'db') rootItemQuery.eq('type', 'personal_db');
 
-            const [treeRes, rootItemsRes] = await Promise.all([treeQuery, rootItemQuery]);
+            // [12/22] 저장 위치 창은 폴더 나무만 쓴다(treeOnly=1) — 맨 바깥 시험지 목록은 읽지 않는다
+            const [treeRes, rootItemsRes] = await Promise.all([treeQuery, treeOnly ? Promise.resolve({ data: [] as any[] }) : rootItemQuery]);
 
             let treeFolders = treeRes.data || [];
-            let allItems = (rootItemsRes.data || []).filter(item => !mockExamIds.has(item.reference_id));
+            let allItems = shape(rootItemsRes.data).filter((item: any) => !mockExamIds.has(item.reference_id));
 
             // Inject Virtual Folders for free exams (Mock + 사관학교/경찰대 입학시험)
             if (!folderType || folderType === 'all' || folderType === 'db') {
@@ -186,8 +210,9 @@ export async function GET(req: NextRequest) {
             itemQuery = itemQuery.eq('folder_id', parentId);
         }
 
+        // [12/22] 폴더를 열 때 화면은 시험지 목록만 쓴다(하위 폴더는 이미 받은 나무에서 뽑는다) — itemsOnly=1 이면 하위 폴더 조회를 건너뛴다
         const [foldersRes, itemsRes] = await Promise.all([
-            folderQuery.order('name', { ascending: true }),
+            itemsOnly ? Promise.resolve({ data: [] as any[], error: null as any }) : folderQuery.order('name', { ascending: true }),
             itemQuery.order('created_at', { ascending: false })
         ]);
 
@@ -196,7 +221,7 @@ export async function GET(req: NextRequest) {
 
         return NextResponse.json({
             folders: foldersRes.data || [],
-            items: (itemsRes.data || []).filter(item => !mockExamIds.has(item.reference_id))
+            items: shape(itemsRes.data).filter((item: any) => !mockExamIds.has(item.reference_id))
         });
 
     } catch (e: any) {

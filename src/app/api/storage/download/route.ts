@@ -51,6 +51,11 @@ export async function GET(req: NextRequest) {
     if (authError || !user) return new NextResponse('Unauthorized', { status: 401 });
     if (!id && ids.length === 0) return new NextResponse('Missing ID', { status: 400 });
 
+    // [12/22] probe 는 파일을 읽지 않고 바로 답한다 — 답이 늘 { pdfOnly: false } 인데(PDF 전용 시험지 0건, 12/22 운영 조회)
+    //   그 답을 주려고 본인 확인·저장 증거 확인·파일 내려받기를 통째로 한 번 더 했다(받기 한 번에 파일을 두 번 읽음).
+    //   본인 확인·저장 증거 확인은 바로 뒤따르는 실제 받기 요청에서 그대로 한다(화면은 probe 가 실패해도 받기로 넘어가 거기서 오류를 본다).
+    if (id && ids.length === 0 && searchParams.get('probe')) return NextResponse.json({ pdfOnly: false });
+
     try {
         if (ids.length > 0) {
             const zip = new JSZip();
@@ -84,7 +89,6 @@ export async function GET(req: NextRequest) {
 
         const r = await loadExam(supabase, user, id!);
         if (!r.ok) return new NextResponse(r.message, { status: r.status });
-        if (searchParams.get('probe')) return NextResponse.json({ pdfOnly: false });
         if (user.email !== 'mathofhy@naver.com') await recordDownload(req, user.id, id!, r.sessionId);
         return new NextResponse(new Uint8Array(r.buffer), {
             status: 200,

@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { createAdminClient } from '@/utils/supabase/server-admin';
 import { stripPrivate } from '@/lib/questions/privateDb';
-import { buildPredictHml } from '@/lib/predict-hml';
+import { buildBundleHml } from '@/lib/bundleHmlBuild';   // [12/22] buildPredictHml 과 결과가 같고, 안 쓰는 캡쳐 그림을 받지 않는다
 import { stampMemberId } from '@/lib/hml-v2/member-stamp';
 import { passStatus } from '@/lib/qbPass';
 import { chooseCharge, planFeature } from '@/lib/planAccess';
@@ -10,6 +10,11 @@ import { hwpPassOnly } from '@/lib/hwpPolicy';
 import { bundleExpired, bundleHash } from '@/lib/bundlePolicy';
 
 type Member = { id: string; email?: string | null };
+// [12/22] 서로 무관한 확인을 동시에 보내되 오류는 예전 순서대로 꺼내려고, 던지지 않고 「성공/실패」로 싸 둔다
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+const settle = <T,>(work: PromiseLike<T>): Promise<Settled<T>> =>
+    Promise.resolve(work).then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error }));
+const unwrap = <T,>(r: Settled<T>): T => { if (!r.ok) throw r.error; return r.value; };
 export type BundleJob = { id: string; user_id: string; kind: string; title: string; status: string; created_at: string; retain_until: string | null; question_ids: string[] | null; set_hash: string | null; plan_charge: string | null; hwp_ready: boolean; pdf_delivered?: boolean; receipt_id?: string | null; revoked_at?: string | null; stamp: boolean };
 export class BundleError extends Error {
     constructor(message: string, public status = 500, public needPass = false) { super(message); }
@@ -88,7 +93,7 @@ export async function bundleHml(job: BundleJob, user: Member): Promise<string> {
     let hml = data ? await data.text() : '';
     if (!hml) {
         if (!job.question_ids?.length) throw new BundleError('보관된 한글 파일을 찾지 못했어요.', 404);
-        hml = await buildPredictHml(job.question_ids, job.title);
+        hml = await buildBundleHml(job.question_ids, job.title);
     }
     hml = stampMemberId(hml, user.email ?? user.id);
     const { error } = await admin.storage.from('pdf-jobs').upload(`${job.id}.hml`, Buffer.from(hml, 'utf8'), { contentType: 'application/octet-stream', upsert: true });
@@ -121,11 +126,17 @@ export async function prepareBundle(user: Member, body: any, format: 'pdf' | 'hw
         const source = await resolveBundleSource(user, ids, body?.receiptId);
         const title = String(body?.title || (source === 'print' ? '학교프린트 변형문제' : '예상문제')).slice(0, 100);
         const hash = bundleHash(ids);
-        await assertBundleQuestions(ids);
-        const ps = await passStatus(user);
+        // [12/22] 문항 확인·이용권·같은 묶음 조회는 서로 결과를 쓰지 않는다 → 동시에(전에는 차례로). 오류는 예전 순서대로 꺼낸다. 차감·작업 생성은 아래 DB 함수가 잠금 안에서 다시 확인하므로 그대로다.
+        const [questionsR, psR, sameR] = await Promise.all([
+            settle(assertBundleQuestions(ids)),
+            settle(passStatus(user)),
+            settle(admin.from('pdf_jobs').select('*').eq('user_id', user.id).eq('kind', source).eq('set_hash', hash).order('created_at', { ascending: false })),
+        ]);
+        unwrap(questionsR);
+        const ps = unwrap(psR);
         if (format === 'hwp' && source === 'predict' && hwpPassOnly() && !ps.passUntil && !ps.admin)
             throw new BundleError('예상문제 한글은 강사 이용권 회원만 받을 수 있어요. 무료·시험대비권은 PDF로 받아 주세요.', 402, true);
-        const { data: same, error: sameError } = await admin.from('pdf_jobs').select('*').eq('user_id', user.id).eq('kind', source).eq('set_hash', hash).order('created_at', { ascending: false });
+        const { data: same, error: sameError } = unwrap(sameR);
         if (sameError) throw new BundleError('이용 기록을 확인하지 못했어요.', 503);
         const live = (same || []).filter(j => !j.revoked_at && (j.status !== 'error' || j.hwp_ready || j.pdf_delivered));
         const paid = live.find(j => j.plan_charge !== 'free' && !bundleExpired(j));
@@ -145,7 +156,7 @@ export async function prepareBundle(user: Member, body: any, format: 'pdf' | 'hw
             if (busyError) throw new BundleError('진행 중인 작업을 확인하지 못했어요.', 503);
             if (busy?.length) throw new BundleError('앞서 요청한 PDF를 만드는 중이에요. 끝난 뒤 다시 눌러 주세요.', 429);
             const id = crypto.randomUUID();
-            const hml = stampMemberId(await buildPredictHml(ids, title), user.email ?? user.id);
+            const hml = stampMemberId(await buildBundleHml(ids, title), user.email ?? user.id);
             const up = await admin.storage.from('pdf-jobs').upload(`${id}.hml`, Buffer.from(hml, 'utf8'), { contentType: 'application/octet-stream', upsert: false });
             if (up.error) throw new BundleError('파일을 올리지 못했어요.', 503);
             // RPC가 잠금 후 구매·유효 기간·사용을 다시 읽는다. 인자는 최초 조회 스냅샷이다.

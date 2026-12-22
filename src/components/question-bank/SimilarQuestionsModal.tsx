@@ -3,7 +3,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Loader2, Plus, Check } from 'lucide-react';
-import { DEFAULT_SIMILAR_BASIS, fetchSimilarImages, fetchSimilarMeta } from '@/lib/similarPrefetch';
+import { DEFAULT_SIMILAR_BASIS, fetchSimilarImages, fetchSimilarMeta, logSimilarOpen } from '@/lib/similarPrefetch';
 import QuestionRenderer from '@/components/QuestionRenderer';
 
 interface SimilarQuestionsModalProps {
@@ -86,6 +86,9 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
         }
     }, [baseQuestion]);
 
+    // [12/22] 창이 실제로 열렸을 때만 「유사 클릭」을 기록한다 — 전에는 버튼에 마우스만 올려도(미리 받기) 기록됐다
+    useEffect(() => { logSimilarOpen(baseQuestion?.id); }, [baseQuestion?.id]);
+
     useEffect(() => {
         if (!baseQuestion?.id) return;
 
@@ -106,6 +109,12 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                     setLevel('all');
                     // 처음엔 쌍둥이 탭 — 쌍둥이가 없으면 확장 탭으로 연다
                     if (isSplit) setTab((data.data || []).some((q: any) => q.band === 'twin') ? 'twin' : 'ext');
+                    // [12/22] 그림 정보가 같은 응답에 왔으면(images) 바로 붙여 한 번에 그린다 — 따로 받으러 가지 않는다
+                    if (data.images && typeof data.images === 'object') {
+                        setQuestions((data.data || []).map((q: any) => ({ ...q, question_images: data.images[q.id] || [] })));
+                        setLoading(false);
+                        return;
+                    }
                     setQuestions(data.data);          // question_images: null → 카드는 스켈레톤으로 즉시
                     setLoading(false);
                     // 이미지는 한 번에 뒤따라 로드 (10개 ≤ API 상한 20)

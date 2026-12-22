@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { memberOnly } from '@/lib/requireMember';
 import { createAdminClient } from '@/utils/supabase/server-admin';
+import { loadLadderPool, ladderConcepts, LADDER_COLS, type LadderRow } from '@/lib/ladderPool';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,29 +29,36 @@ export const dynamic = 'force-dynamic';
  *   - 단계마다 고른 문항(perStep 개) + 교체 후보(alternates, 점수순)를 같이 준다 → 화면에서 바로 바꾼다.
  */
 
-type Row = { id: string; unit: string | null; difficulty: any; key_concepts: any; subject: string | null; source_db_id: string | null };
-
-const concepts = (q: Row): Set<string> => {
-    const k = q.key_concepts;
-    const arr = Array.isArray(k) ? k : typeof k === 'string' ? [k] : [];
-    return new Set(arr.map((x: any) => String(x).replace(/^#/, '').trim()).filter(Boolean));
-};
+// [12/22] 후보 읽기(행 꼴·태그 규칙 포함)는 lib/ladderPool 로 옮겼다 — 고르는 규칙·점수는 아래 그대로
+type Row = LadderRow;
+const concepts = ladderConcepts;
 const diff = (q: Row) => Number(q.difficulty) || 0;
-const PAGE = 1000;
 const ALTERNATES = 8;
-const COLS = 'id, unit, difficulty, key_concepts, subject, source_db_id';
+const COLS = LADDER_COLS;
 
 export async function POST(req: NextRequest) {
-    const denied = await memberOnly(); if (denied) return denied;   // [10/26] 비로그인 차단
-    let body: any;
-    try { body = await req.json(); } catch { return NextResponse.json({ success: false, error: 'Invalid body' }, { status: 400 }); }
+    // [12/22] 로그인 확인을 먼저 시작해 두고 목표 문항·유사 목록 조회와 동시에 기다린다(전에는 확인 → 목표 → 후보 순으로 차례로).
+    //   비로그인이면 아래에서 지금까지와 같은 401 을 돌려준다 — 어떤 응답도 그 확인 전에는 나가지 않는다.
+    const deniedP = memberOnly();   // [10/26] 비로그인 차단
+    let body: any = null, badBody = false;
+    try { body = await req.json(); } catch { badBody = true; }
     const id = typeof body?.id === 'string' ? body.id : '';
-    if (!id) return NextResponse.json({ success: false, error: '문항 id가 없습니다.' }, { status: 400 });
+    if (badBody || !id) {
+        const denied = await deniedP; if (denied) return denied;
+        return NextResponse.json({ success: false, error: badBody ? 'Invalid body' : '문항 id가 없습니다.' }, { status: 400 });
+    }
     const perStep = Math.min(3, Math.max(1, Number(body?.perStep) || 1));
     const exclude = new Set<string>(Array.isArray(body?.exclude) ? body.exclude.filter((x: unknown) => typeof x === 'string').slice(0, 200) : []);
 
     const supabase = createAdminClient();
-    const { data: target, error: e1 } = await supabase.from('questions').select(COLS).eq('id', id).eq('work_status', 'sorted').single();
+    const [denied, { data: target, error: e1 }, simRes] = await Promise.all([
+        deniedP,
+        supabase.from('questions').select(COLS).eq('id', id).eq('work_status', 'sorted').single(),
+        // [12/22] 쓰는 것은 발문·풀이 목록뿐 — 재정렬(rerank) 행은 읽지 않는다. 실패해도 유사도 없이 진행(전과 같다).
+        supabase.from('question_similar').select('basis, neighbors').eq('question_id', id).in('basis', ['statement', 'solution'])
+            .then(r => r, () => null),
+    ]);
+    if (denied) return denied;
     if (e1 || !target) return NextResponse.json({ success: false, error: '문항을 찾을 수 없습니다.' }, { status: 404 });
 
     const t = target as Row;
@@ -60,31 +68,22 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: true, steps: [], reason: '이 문항은 단원·난이도 정보가 부족해 사다리를 만들 수 없습니다.' });
     }
 
-    // 같은 단원 · 목표보다 쉬운 것 전부 (큰 단원도 3~4번이면 끝난다) + 목표의 유사도 목록
-    const [poolRes, simRes] = await Promise.all([
-        (async () => {
-            const out: Row[] = [];
-            for (let from = 0; from < 8000; from += PAGE) {
-                const { data, error } = await supabase.from('questions').select(COLS)
-                    .eq('work_status', 'sorted').eq('unit', t.unit).neq('id', t.id)
-                    // difficulty 는 text 칸 — lt('10') 은 글자 비교라 '2'~'9' 를 빠뜨린다(11/10 난이도 원상복구로 10점이 생김). 값 목록으로 고른다.
-                    .in('difficulty', Array.from({ length: td }, (_, i) => String(i)))
-                    .order('id').range(from, from + PAGE - 1);
-                if (error) throw error;
-                out.push(...((data || []) as Row[]));
-                if ((data || []).length < PAGE) break;
-            }
-            return out;
-        })(),
-        supabase.from('question_similar').select('basis, neighbors').eq('question_id', t.id),
-    ]).catch((e) => [null, e] as const);
-    if (!poolRes) return NextResponse.json({ success: false, error: '후보 문항을 불러오지 못했습니다.' }, { status: 500 });
-    const pool = poolRes as Row[];
     const sim = { statement: new Map<string, number>(), solution: new Map<string, number>() };
     for (const r of ((simRes as any)?.data || []) as { basis: 'statement' | 'solution'; neighbors: [string, number][] }[]) {
         const m = sim[r.basis]; if (!m) continue;
         for (const [nid, s] of Array.isArray(r.neighbors) ? r.neighbors : []) m.set(nid, Number(s) || 0);
     }
+
+    // [12/22] 후보 = 같은 단원 · 목표보다 쉬운 것 중 「태그가 겹치거나 유사 목록에 있는」 문항만 읽는다.
+    //   전에는 단원 전체를 1,000행씩 차례로 읽었다(큰 단원 7쪽·약 0.6초). 아래 ok 조건(개념 겹침·풀이 0.7·발문 0.75)을 못 넘는 행은 어차피 버려졌다.
+    //   운영 문항 10개로 대조: 조건을 넘는 후보가 예전과 같은 내용·같은 순서(6,988행 → 626행, 0.6초 → 0.1초).
+    const simIds = Array.from(new Set([
+        ...Array.from(sim.solution).filter(([, s]) => s >= 0.7).map(([q]) => q),
+        ...Array.from(sim.statement).filter(([, s]) => s >= 0.75).map(([q]) => q),
+    ]));
+    let pool: Row[];
+    try { pool = await loadLadderPool(supabase, t, td, simIds); }
+    catch { return NextResponse.json({ success: false, error: '후보 문항을 불러오지 못했습니다.' }, { status: 500 }); }
 
     // 목표 난이도를 둘로: [1 ~ a) 기초, [a ~ td) 유형
     const a = Math.max(2, Math.round(td * 0.45));

@@ -53,22 +53,55 @@ const requestedIds = (requested: unknown): string[] =>
  */
 export async function resolveRequestScope(requested: unknown, mockSlug?: unknown, whole = false): Promise<{ catalog: CatalogDb[]; scope: ScopeRule[]; requested: unknown }> {
     // 회원 전용 개인DB 는 사람마다 달라 공용 캐시 밖에서 붙인다 (10/6)
-    const mine = await privateCatalog();
+    // [12/22] 전용 교재 조회와 공용 목록을 동시에 기다린다(공용은 보통 기억본이라 식은 인스턴스에서만 이득)
+    const minePromise = privateCatalog();
     const pick = (catalog: CatalogDb[]) => whole ? catalog.filter(db => !db.availability).map(db => db.id) : requested;
-    if (!isPersonalDbFree()) {
-        const catalog = [...await availableCatalog(), ...mine];
+    // [12/22] 「전체」(whole) 요청은 범위 규칙을 쓸 때 만든다. 전에는 검색마다 자료 수(약 7천)만큼 규칙을 만들었는데, 빠른 길(범위 밖 문항만 빼기)에서는 그 규칙을 쓰지 않고 버렸다.
+    //   빠른 길이 안 될 때(대체 길)는 scope 를 읽는 순간 예전과 똑같은 계산(resolveScope)이 돈다. 전체 요청의 id 는 방금 이 목록에서 뽑은 것이라
+    //   resolveScope 가 내던 오류(없는 자료·이용 불가)는 날 수 없고, 개수 상한만 미리 확인한다. 모의고사 회차 제한(mockSlug)이 있으면 예전처럼 바로 만든다(오류를 여기서 내야 한다).
+    const build = (catalog: CatalogDb[]) => {
         const req = pick(catalog);
-        return { catalog, scope: resolveScope(catalog, req, mockSlug), requested: req };
+        if (!whole || mockSlug) return { catalog, scope: resolveScope(catalog, req, mockSlug), requested: req };
+        if (!Array.isArray(req) || req.length > 20000) throw new Error('선택한 자료 범위를 확인해주세요.');   // resolveScope 첫 줄과 같은 검사
+        let made: ScopeRule[] | null = null;
+        return { catalog, requested: req as unknown, get scope(): ScopeRule[] { return made ?? (made = resolveScope(catalog, req, mockSlug)); } };
+    };
+    if (!isPersonalDbFree()) {
+        const [shared, mine] = await Promise.all([availableCatalog(), minePromise]);
+        return build([...shared, ...mine]);
     }
-    let catalog = [...await cachedFreeCatalog(), ...mine];
-    try { const req = pick(catalog); return { catalog, scope: resolveScope(catalog, req, mockSlug), requested: req }; }
+    const [shared, mine] = await Promise.all([cachedFreeCatalog(), minePromise]);
+    let catalog = [...shared, ...mine];
+    sharedBaseOf.set(catalog, shared);   // 이 목록의 공용 부분 = 5분 기억본(같은 배열) → 아래 sharedParts 가 계산을 다시 쓰게
+    try { return build(catalog); }
     catch (e) {
         const known = new Set(catalog.map(db => db.id));
         if (requestedIds(requested).every(id => known.has(id))) throw e;  // 목록 문제가 아님 → 그대로 에러
         catalog = [...await availableCatalog(), ...mine];
-        const req = pick(catalog);
-        return { catalog, scope: resolveScope(catalog, req, mockSlug), requested: req };
+        return build(catalog);
     }
+}
+
+/**
+ * [12/22] 공용 자료 목록에서 나오는 값(쓸 수 있는 자료·전체 규칙·id 해시)을 목록마다 한 번만 계산한다.
+ *   전에는 「전체」 검색 요청마다(문항 요청·개수 요청 각각) 규칙 약 7천 개를 다시 만들고 id 7천 개를 정렬·해시하기를 두 번씩 했다.
+ *   열쇠는 5분 기억본 배열 그 자체 — 기억본이 새로 읽히면 새 배열이라 저절로 다시 계산한다. 요청마다 새로 만드는 합친 목록은 sharedBaseOf 로 그 원본을 찾는다.
+ *   원본을 못 찾는 목록(유료 모드·새로 읽은 목록·다른 호출부)은 예전처럼 그 자리에서 계산한다. 결과 값은 같다.
+ */
+const sharedBaseOf = new WeakMap<CatalogDb[], CatalogDb[]>();
+type SharedParts = { scope: ScopeRule[]; idsHash: string };
+const sharedPartsMemo = new WeakMap<CatalogDb[], SharedParts>();
+function computeParts(catalog: CatalogDb[]): SharedParts {
+    const ready = catalog.filter(db => !db.availability && !db.private);   // 공용 캐시 — 사람마다 다른 전용 DB 는 뺀다
+    const ids = ready.map(db => db.id);
+    return { scope: resolveScope(ready, ids), idsHash: hash([...ids].sort()) };
+}
+function sharedParts(catalog: CatalogDb[]): SharedParts {
+    const base = sharedBaseOf.get(catalog);
+    if (!base) return computeParts(catalog);
+    let parts = sharedPartsMemo.get(base);
+    if (!parts) { parts = computeParts(base); sharedPartsMemo.set(base, parts); }   // 공용 기억본에는 전용 DB 가 없다 → 합친 목록으로 계산한 것과 같다
+    return parts;
 }
 
 /** 이용 가능한 자료를 전부 고른 요청인가 ('전체 선택' 버튼, 또는 미선택 → 클라이언트가 전체를 보냄) */
@@ -105,38 +138,74 @@ const missingFunction = (error: any) => ['PGRST202', '42883'].includes(error?.co
  * 에러는 캐시되지 않도록 던진 뒤 여기서 null 로 바꾼다.
  */
 export async function wholeCatalogIneligible(catalog: CatalogDb[]): Promise<string[] | null> {
-    const ready = catalog.filter(db => !db.availability && !db.private);   // 공용 캐시 — 사람마다 다른 전용 DB 는 뺀다
-    const scope = resolveScope(ready, ready.map(db => db.id));
-    const load = unstable_cache(async () => {
-        const { data, error } = await createAdminClient().rpc('question_bank_scope_ineligible', { p_scope: scope });
-        if (error) throw Object.assign(new Error(error.message), { code: error.code });
-        return (data || []) as string[];
-    }, ['qb-all-ineligible-v1', hash(ready.map(db => db.id).sort())], { revalidate: 1800, tags: ['qb-catalog'] });
-    try { return await memo(`ineligible:${hash(ready.map(db => db.id).sort())}`, 1_800_000, load); }
+    // [12/22] 규칙·해시는 공용 목록마다 한 번만(sharedParts). 캐시 포장(unstable_cache)도 기억값이 없을 때만 만든다.
+    const { scope, idsHash } = sharedParts(catalog);
+    try {
+        return await memo(`ineligible:${idsHash}`, 1_800_000, () => unstable_cache(async () => {
+            const { data, error } = await createAdminClient().rpc('question_bank_scope_ineligible', { p_scope: scope });
+            if (error) throw Object.assign(new Error(error.message), { code: error.code });
+            return (data || []) as string[];
+        }, ['qb-all-ineligible-v1', idsHash], { revalidate: 1800, tags: ['qb-catalog'] })());
+    }
     catch (e: any) {
         if (!missingFunction(e)) console.error('[fastScope] ineligible:', e?.message);
         return null;
     }
 }
 
-/** 단원·개념 목록. 같은 범위·옵션이면 10분간 캐시된 결과를 모두가 같이 쓴다. */
-export async function cachedFacets(catalog: CatalogDb[], scope: ScopeRule[], whole: boolean, includeOff: boolean): Promise<any[]> {
+/**
+ * 단원·개념 목록. 같은 범위·옵션이면 10분간 캐시된 결과를 모두가 같이 쓴다.
+ *
+ * [12/22] 새 함수(_v2, 20261222_filter-search_facets_v2.sql)가 있으면 그것을 부른다 — 줄마다 total(단원 문항 수)·concept_counts(개념별 문항 수)가 더 온다.
+ *   화면의 개념 태그 「5% 거르기」가 이 숫자로 동작한다(옛 함수는 개념 이름만 줘서 그 규칙이 늘 헛돌았다). subject·unit·is_off_curriculum·key_concepts 는 옛 함수와 같다.
+ *   새 함수가 아직 없으면(PGRST202 / 42883) 옛 함수로 가고 그 사실을 10분 기억해 요청마다 두 번 부르지 않는다. 그 밖의 실패는 그 요청만 옛 함수로 간다(기억하지 않음). SQL 을 적용하면 10분 안에 저절로 넘어간다.
+ *   기억 열쇠는 v2 를 따로 쓴다 — 옛 꼴과 새 꼴이 한 열쇠에 섞이지 않게.
+ */
+let facetsV2MissingUntil = 0;
+export async function cachedFacets(catalog: CatalogDb[], scope: ScopeRule[] | (() => ScopeRule[]), whole: boolean, includeOff: boolean): Promise<any[]> {
     const sb = createAdminClient();
+    const call = async (fn: string, args: Record<string, unknown>) => {
+        const { data, error } = await sb.rpc(fn, args);
+        if (error) throw Object.assign(new Error(error.message), { code: error.code });
+        return data || [];
+    };
+    // 새 함수 먼저, 안 되면 옛 함수. 새 함수가 없을 때뿐 아니라 실패(시간 초과 등)해도 옛 함수로 간다 — 새 함수 때문에 단원 목록이 지금보다 나빠지는 일이 없게.
+    const viaEither = async (v2: () => Promise<any[]>, v1: () => Promise<any[]>) => {
+        if (Date.now() >= facetsV2MissingUntil) {
+            try { return await v2(); }
+            catch (e: any) {
+                // 「함수 없음」일 때만 10분 기억한다. 일시 실패(시간 초과 등)는 이번 요청만 옛 함수로 보낸다 — 한 번 삐끗했다고 10분간 옛 꼴 트리가 섞여 나가지 않게.
+                if (missingFunction(e)) facetsV2MissingUntil = Date.now() + 600_000;
+                else console.error('[fastScope] facets v2:', e?.message);
+            }
+        }
+        return v1();
+    };
     if (whole) {
         const excluded = await wholeCatalogIneligible(catalog);
         if (excluded) {
-            const viaAll = unstable_cache(async () => {
-                const { data, error } = await sb.rpc('question_bank_facets_all', { p_excluded: excluded, p_include_off: includeOff });
-                if (error) throw Object.assign(new Error(error.message), { code: error.code });
-                return data || [];
-            }, ['qb-facets-all-v1', hash(excluded), String(includeOff)], { revalidate: 600, tags: ['qb-catalog'] });
-            try { return await memo(`facets-all:${hash(excluded)}:${includeOff}`, 600_000, viaAll); } catch (e: any) { if (!missingFunction(e)) throw e; }
+            const key = hash(excluded);
+            try {
+                return await viaEither(
+                    () => memo(`facets-all-v2:${key}:${includeOff}`, 600_000, () => unstable_cache(
+                        () => call('question_bank_facets_all_v2', { p_excluded: excluded, p_include_off: includeOff }),
+                        ['qb-facets-all-v2', key, String(includeOff)], { revalidate: 600, tags: ['qb-catalog'] })()),
+                    () => memo(`facets-all:${key}:${includeOff}`, 600_000, () => unstable_cache(
+                        () => call('question_bank_facets_all', { p_excluded: excluded, p_include_off: includeOff }),
+                        ['qb-facets-all-v1', key, String(includeOff)], { revalidate: 600, tags: ['qb-catalog'] })()),
+                );
+            } catch (e: any) { if (!missingFunction(e)) throw e; }
         }
     }
-    const viaScope = unstable_cache(async () => {
-        const { data, error } = await sb.rpc('question_bank_facets', { p_scope: scope, p_include_off: includeOff });
-        if (error) throw new Error(error.message);
-        return data || [];
-    }, ['qb-facets-v1', hash(scope), String(includeOff)], { revalidate: 600, tags: ['qb-catalog'] });
-    return memo(`facets:${hash(scope)}:${includeOff}`, 600_000, viaScope);
+    // scope 는 함수로도 받는다 — 전체 빠른 길에서는 규칙을 만들 필요가 없어서, 여기(범위 길)까지 왔을 때만 만든다
+    const rules = typeof scope === 'function' ? scope() : scope;
+    const key = hash(rules);
+    return viaEither(
+        () => memo(`facets-v2:${key}:${includeOff}`, 600_000, () => unstable_cache(
+            () => call('question_bank_facets_v2', { p_scope: rules, p_include_off: includeOff }),
+            ['qb-facets-v2', key, String(includeOff)], { revalidate: 600, tags: ['qb-catalog'] })()),
+        () => memo(`facets:${key}:${includeOff}`, 600_000, () => unstable_cache(
+            () => call('question_bank_facets', { p_scope: rules, p_include_off: includeOff }),
+            ['qb-facets-v1', key, String(includeOff)], { revalidate: 600, tags: ['qb-catalog'] })()),
+    );
 }

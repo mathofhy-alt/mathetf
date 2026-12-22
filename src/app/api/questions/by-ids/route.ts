@@ -4,6 +4,7 @@ import { createAdminClient } from '@/utils/supabase/server-admin';
 import { canSeeSolutions, trimQuestionImages } from '@/lib/questions/imageAccess';
 import { stripPrivate } from '@/lib/questions/privateDb';
 import { fillImageData } from '@/lib/questions/cardImages';
+import { makeRateLimiter } from '@/lib/questions/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,20 +22,8 @@ export const dynamic = 'force-dynamic';
 const MAX_IDS = 200;
 
 // 경량 IP 속도제한 (search 라우트와 동일 정책)
-const RATE_WINDOW_MS = 60_000;
-const RATE_MAX = 40;
-const hits: Map<string, { count: number; resetAt: number }> = (globalThis as any).__qbyids_hits || new Map();
-(globalThis as any).__qbyids_hits = hits;
-function rateLimited(ip: string): boolean {
-    const now = Date.now();
-    const rec = hits.get(ip);
-    if (!rec || now > rec.resetAt) {
-        hits.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-        return false;
-    }
-    rec.count++;
-    return rec.count > RATE_MAX;
-}
+// [12/22] 같은 함수가 세 라우트에 복사돼 있어 lib/questions/rateLimit 로 모았다. 한도(분당 40)·기억 이름은 그대로.
+const rateLimited = makeRateLimiter('__qbyids_hits', 40);
 
 const SELECT_COLS = 'id, question_number, subject, grade, school, year, semester, difficulty, key_concepts, unit, work_status, source_db_id, question_type, question_images(question_id, id, original_bin_id, format)';   // [12/22] data 는 거른 뒤 남은 그림만 따로 읽는다(fillImageData)
 
@@ -95,9 +84,12 @@ export async function POST(req: NextRequest) {
             [s.question_id, (Array.isArray(s.neighbors) ? s.neighbors : []).filter(([, sim]: [string, number]) => sim > 0.5).slice(0, TOP).map(([id]: [string, number]) => id)]));
         const candIds = Array.from(new Set(Array.from(nbrs.values()).flat()));
         // 후보가 수백 개면 주소가 너무 길어 조회가 통째로 실패한다 → 150개씩 나눠 읽는다
+        // [12/22] 조각들을 동시에 읽는다 — 전에는 차례로(시험지 한 장 2번, 문항이 많은 회차는 11번까지) 다녀왔다. 결과는 id → 단원 표라 순서와 무관하다
+        const candChunks: string[][] = [];
+        for (let i = 0; i < candIds.length; i += 150) candChunks.push(candIds.slice(i, i + 150));
+        const candResults = await Promise.all(candChunks.map(chunk => supabase.from('questions').select('id, unit').in('id', chunk).eq('work_status', 'sorted')));
         const cands: any[] = [];
-        for (let i = 0; i < candIds.length; i += 150) {
-            const { data, error: cErr } = await supabase.from('questions').select('id, unit').in('id', candIds.slice(i, i + 150)).eq('work_status', 'sorted');
+        for (const { data, error: cErr } of candResults) {
             if (cErr) return NextResponse.json({ success: false, error: cErr.message }, { status: 500 });
             cands.push(...(data || []));
         }

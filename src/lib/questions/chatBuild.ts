@@ -4,7 +4,7 @@
  * DB 호출은 callTopic 으로 받는다(라우트 = 사용자 범위·제외 목록, 시험 = 전체).
  */
 import { refineByReading, refinedNote, type TextsOf } from './chatJudge';
-import { pickSpread, planFromChat, relevant, sanitizePlan, usageTotals, type Candidate, type ChatPlan, type ChatTurn, type ConceptCatalog, type TypeCatalog } from './chatPlan';
+import { pickSpread, planFromChat, relevant, sanitizePlan, timeLeft, usageTotals, type Candidate, type ChatMeter, type ChatPlan, type ChatTurn, type ConceptCatalog, type TypeCatalog } from './chatPlan';
 import { withTypes, type TypesOf } from './chatTypes';
 import { FUNC_GROUP, PUBLISHER, difficultyIn, editAsk, excludedIn, findMentions, protectedIn, rangeIn, subjectsOf, targetsFor, unitNamesOf, type Mention } from './chatGuards';
 
@@ -109,7 +109,14 @@ function wholeExamAsk(plan: ChatPlan, said: string, unitHits: string[]): boolean
     return !/난이도|쉬운|어려운|킬러|준킬러|레벨|lv|단원|유형|비슷|변형|서술|서답|객관식|주관식|\d+\s*점/i.test(said);
 }
 
-export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: ConceptCatalog, maxCount: number, lastPlanRaw: ChatPlan | null, callTopicRaw: CallTopic, conceptsOf?: ConceptsOf, numbersOf?: NumbersOf, typeSupport?: { catalog: TypeCatalog; typesOf: TypesOf }, edit?: EditContext, scopeRaw?: string[], textsOf?: TextsOf): Promise<BuildResult> {
+export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: ConceptCatalog, maxCount: number, lastPlanRaw: ChatPlan | null, callTopicRaw: CallTopic, conceptsOf?: ConceptsOf, numbersOf?: NumbersOf, typeSupport?: { catalog: TypeCatalog; typesOf: TypesOf }, edit?: EditContext, scopeRaw?: string[], textsOf?: TextsOf, meter?: ChatMeter): Promise<BuildResult> {
+    // [12/22] 읽고 거르기는 문항 글 조회 + 판정(제한 25초)이 든다 — 함수 제한(60초)까지 남은 시간이 모자라면 건너뛰고 읽기 전 방식으로 고른다.
+    //   전에는 앞 단계가 늦어도 그대로 시작해, 넘기면 강사는 60초 뒤 오류만 보고 기록도 남지 않았다. 마감이 없으면(평가 스크립트) 항상 읽는다
+    const readTexts = (): TextsOf | undefined => {
+        if (!textsOf) return undefined;
+        if (timeLeft(meter) < 27_000) { meter?.skipped.push('read'); return undefined; }
+        return textsOf;
+    };
     const messages = rawMessages.map(m => m.role === 'user' ? { ...m, content: normalizeAsk(m.content) } : m);
     const users = messages.filter(m => m.role === 'user').map(m => m.content);
     const said = users.join(' '), latest = users[users.length - 1] || '';
@@ -216,9 +223,12 @@ export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: Concep
     };
     const askModel = async (sheetText: string) => {
         const lp = lastPlan ? { ...lastPlan, excludedUnits: excluded } : null;
-        let p = await planFromChat(messages, modelCat, maxCount, lp, typesFor(modelCat), sheetText);
-        if (modelCat !== concepts && (p.action === 'ask' || (!p.targets.length && !p.keywords.length && !p.concepts.length && !p.types.length)))
-            p = await planFromChat(messages, concepts, maxCount, lp, typesFor(concepts), sheetText);
+        let p = await planFromChat(messages, modelCat, maxCount, lp, typesFor(modelCat), sheetText, meter);
+        if (modelCat !== concepts && (p.action === 'ask' || (!p.targets.length && !p.keywords.length && !p.concepts.length && !p.types.length))) {
+            // [12/22] 전체 목록으로 다시 묻기(제한 30초)는 남은 시간이 될 때만 — 모자라면 좁힌 목록의 답을 그대로 쓴다
+            if (timeLeft(meter) > 31_000) p = await planFromChat(messages, concepts, maxCount, lp, typesFor(concepts), sheetText, meter);
+            else meter?.skipped.push('replan');
+        }
         return p;
     };
 
@@ -326,7 +336,8 @@ export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: Concep
             // [12/10] 그 유형 문항이 하나도 없으면('0개를 담았어요') 유형을 풀고 아래 주제 찾기로 넘어간다
             if (!failed && matches.length) {
                 // [12/10] 유형 하나를 통째로 내면 세부 조건이 빠진다(「귀류법 빈칸」에 서술형 증명) — 후보를 읽고 맞는 것부터 담는다
-                const rf = textsOf ? await refineByReading(askText(plan), tokensOf(clean), matches, strict.count, strict.order, textsOf) : null;
+                const txType = readTexts();
+                const rf = txType ? await refineByReading(askText(plan), tokensOf(clean), matches, strict.count, strict.order, txType, meter) : null;
                 const chosen = rf ? rf.chosen : pickSpread(matches, strict.count, strict.order);
                 const label = strict.types.map(t => typeSupport.catalog[t.unit]?.find(d => d.code === t.code)?.name || `${t.unit} ${t.code}`).join('·');
                 const missing = strict.count - chosen.length;
@@ -424,8 +435,10 @@ export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: Concep
         // 화면에서 고른 범위가 있으면 단원을 못 정해도 그 범위 안에서(전체 단원에서 아무거나 고르지 않는다)
         if (scoped && !plan.targets.length && !plan.keywords.length) plan.targets = Object.keys(concepts).filter(t => !excluded.includes(unitOf(t)));
         // 주제 이름은 있는데 AI 가 발문 예시를 안 쓴 경우(10/11 '정적분으로 정의된 함수') — 강사가 쓴 문장 그대로라도 찾는다
+        const te = Date.now();
         const query = plan.targets.length && (plan.topic || plan.topicLabel)
             ? await embedText((plan.topic || `${plan.topicLabel} ${said}`).slice(0, 1000)) : null;
+        if (meter && query) meter.embedMs += Date.now() - te;   // [12/22] 임베딩 시간을 따로 남긴다
 
         // 단원도 키워드도 없으면(킬러 5개 아무 단원이나·조건만 있는 요청) 전체에서 조건(난이도·출처)으로 무작위
         const fetchCands = async () => {
@@ -498,8 +511,9 @@ export async function buildFromChat(rawMessages: ChatTurn[], conceptsAll: Concep
         }
         // [12/10] 세부 주제 요청(태그·키워드·발문 유사)은 후보를 읽고 맞는 것부터 담는다 — 키워드가 [별해]에만 나오는 문항이 섞였다(비율관계)
         let readNote = '';
-        if (textsOf && !multi && !rg && by !== 'unit' && list.length > 1) {
-            const rf = await refineByReading(askText(plan), tokensOf(clean), list, plan.count, plan.order, textsOf);
+        const txTopic = textsOf && !multi && !rg && by !== 'unit' && list.length > 1 ? readTexts() : undefined;
+        if (txTopic) {
+            const rf = await refineByReading(askText(plan), tokensOf(clean), list, plan.count, plan.order, txTopic, meter);
             if (rf && rf.chosen.length) { chosen = rf.chosen; readNote = refinedNote(rf); by += '+read'; }
         }
         let filled = 0;

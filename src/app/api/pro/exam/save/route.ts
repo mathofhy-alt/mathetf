@@ -8,11 +8,12 @@ import { privateCatalog, stripPrivate } from '@/lib/questions/privateDb';
 import { passStatus } from '@/lib/qbPass';
 import { chooseCharge } from '@/lib/planAccess';
 import { PLAN_COPY, QB_LIMITS, FREE_TRIAL } from '@/lib/qbPassConfig';
-import { wholeCatalogIneligible } from '@/lib/questions/fastScope';
+import { wholeCatalogIneligible, sharedCatalog } from '@/lib/questions/fastScope';
+import { isPersonalDbFree } from '@/lib/config';
 import {resolveScope} from '@/lib/questions/scope';
 import {uuidPattern} from '@/lib/payments/order';
 import {productionSite} from '@/lib/analytics/server';
-import {validateHml,validateQuestionXml} from '@/lib/hml-v2/validate';
+import {validateQuestionXml} from '@/lib/hml-v2/validate';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import fs from 'fs';
@@ -22,6 +23,16 @@ import zlib from 'zlib';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
+
+// [12/22] 서로 무관한 조회를 한꺼번에 보내되, 오류는 예전 순서 그대로 꺼내 보려고 결과를 「성공/실패」로 싸 둔다(던지지 않는다)
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+const settle = <T,>(work: PromiseLike<T>): Promise<Settled<T>> =>
+    Promise.resolve(work).then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error }));
+const unwrap = <T,>(r: Settled<T>): T => { if (!r.ok) throw r.error; return r.value; };
+// [12/22] 한글 파일 조립·출처 줄·권한 거르기가 읽는 열만 — select * 는 임베딩 2개(문항당 약 38KB)까지 실어 왔다.
+//   generator.ts 는 id·content_xml·layout_lines, sourceLine.ts 는 question_number·school·year·semester·grade·source_db_id, 이 파일은 fragment_xml·work_status·difficulty 를 읽는다.
+//   ⚠ 조립기·출처 줄이 새 열을 읽게 되면 여기에도 넣을 것.
+const QUESTION_COLS = 'id,content_xml,fragment_xml,work_status,source_db_id,layout_lines,difficulty,question_number,school,year,semester,grade';
 
 export async function POST(req: NextRequest) {
     const supabase = createClient();
@@ -54,18 +65,27 @@ export async function POST(req: NextRequest) {
         const { ids, questions: rawQuestions, title, folderId, dbIds, questionsPerColumn } = body;
         const showSource = body?.showSource === true;   // [11/11 대표] 출처 표시 — 문항 위에 [출처] 줄
         requestFingerprint = createHash('sha256').update(JSON.stringify({ids,title,folderId,dbIds,questionsPerColumn,filters:body.filters,...(showSource?{showSource}:{})})).digest('hex');
-        const prior = await priorResult();
+        // [12/22] 재전송 검사·이용권·보관함 개수·폴더·자료 목록·전용 교재·같은 이름 조회는 서로 결과를 쓰지 않는다 → 한꺼번에 보낸다.
+        //   전에는 차례로 7~10왕복이었다. 판정 순서와 오류 문구는 그대로 두려고, 결과는 아래에서 예전 순서대로 하나씩 꺼내 검사한다.
+        const folderAsked = !!folderId && folderId !== 'root';
+        const titleOk = typeof title === 'string' && !!title.trim() && title.length <= 100;
+        const [priorR, passR, countR, folderR, sharedR, mineR, sameNameR] = await Promise.all([
+            settle(priorResult()),
+            settle(passStatus(user)),
+            settle(supabase.from('user_items').select('*', { count: 'exact', head: true }).eq('user_id', user.id).eq('type', 'saved_exam')),
+            folderAsked && uuidPattern.test(folderId) ? settle(supabase.from('folders').select('id').eq('id', folderId).eq('user_id', user.id).single()) : null,
+            settle(sharedCatalog()),      // 무료 모드에서는 검색과 같은 5분 기억본(전에는 저장마다 exam_materials 6,946행 약 1.9MB 를 새로 읽었다)
+            settle(privateCatalog()),     // 전용 개인DB 는 사람마다 달라 매번 읽는다
+            titleOk ? settle(supabase.from('user_items').select('name').eq('user_id', user.id).eq('type', 'saved_exam').like('name', `${title}%`)) : null,
+        ]);
+        const prior = unwrap(priorR);
         if (prior) return success(prior);
         // [10/7] 시험지 만들기 이용권 — 이용권이 없으면 한 주 무료 횟수까지만 (lib/qbPass)
-        const pass = await passStatus(user).catch(() => null);
+        const pass = passR.ok ? passR.value : null;
         if (!pass) return NextResponse.json({ success: false, error: '이용 현황을 확인하지 못했습니다. 잠시 후 다시 시도해주세요.' }, { status: 503 });
         // [V73] 보관함 한도 — [10/8] 이용권이면 50개, 아니면 20개(QB_LIMITS). DB 함수(save_exam_item p_limit)도 같은 숫자로 다시 막는다
         const savedLimit = (pass.passUntil || pass.admin) ? QB_LIMITS.pass.saved : QB_LIMITS.free.saved;
-        const { count, error: countError } = await supabase
-            .from('user_items')
-            .select('*', { count: 'exact', head: true })
-            .eq('user_id', user.id)
-            .eq('type', 'saved_exam');
+        const { count, error: countError } = unwrap(countR);
 
         if (countError) throw new Error("Count check failed");
         if (count !== null && count >= savedLimit) {
@@ -95,13 +115,20 @@ export async function POST(req: NextRequest) {
         if (typeof title!=='string' || !title.trim() || title.length>100 || ![1,2,3].includes(questionsPerColumn)) return NextResponse.json({success:false,error:'제목은 100자 이내, 열당 문항 수는 1~3개로 설정해주세요.'},{status:400});
         if (folderId && folderId!=='root') {
             if (!uuidPattern.test(folderId)) throw new Error('저장 폴더를 확인해주세요.');
-            const {data:folder,error:folderError}=await supabase.from('folders').select('id').eq('id',folderId).eq('user_id',user.id).single();
+            const {data:folder,error:folderError}=unwrap(folderR!);   // [12/22] 위에서 같이 보낸 조회
             if(folderError || !folder) throw new Error('저장 폴더를 찾을 수 없습니다.');
         }
-        const catalog = [...await availableCatalog(), ...await privateCatalog()];   // 전용 개인DB 문항도 저장 가능(10/6)
+        let shared = unwrap(sharedR);   // 오류는 예전 순서(자료 목록 → 전용 교재)대로
+        const mine = unwrap(mineR);
+        // [12/22] 기억본에 없는 자료(방금 등록된 회차)를 골랐으면 새로 읽는다 — fastScope.resolveRequestScope 와 같은 방식. 기억본 때문에 source_db_ids 에서 빠지지 않게.
+        let catalogFresh = !isPersonalDbFree();   // 유료 모드는 sharedCatalog 가 이미 매번 새로 읽는다
+        if (!catalogFresh && Array.isArray(dbIds)) {
+            const known = new Set([...shared, ...mine].map(d => d.id));
+            if (dbIds.some((id: unknown) => typeof id === 'string' && !known.has(id))) { shared = await availableCatalog(); catalogFresh = true; }
+        }
+        let catalog = [...shared, ...mine];   // 전용 개인DB 문항도 저장 가능(10/6)
         const allowedDbIds=new Set(catalog.filter(d=>!d.availability).map(d=>d.id));
         const savedDbIds=Array.isArray(dbIds)?Array.from(new Set(dbIds.filter((id:unknown)=>typeof id==='string'&&allowedDbIds.has(id)))):[];
-        const scope = resolveScope(catalog, catalog.filter(db=>!db.availability).map(db=>db.id));
 
 
         // [V74] Limit: Max 50 questions per exam
@@ -120,13 +147,8 @@ export async function POST(req: NextRequest) {
         // 튕기는 건 퍼널에서 가장 아까운 이탈이다(그날 저장 실패 2건 중 1건이 이것).
         // 이름은 사용자가 나중에 보관함에서 바꿀 수 있으니, 여기서 막을 이유가 없다.
         let finalTitle = title;
-        if (title) {
-            const { data: sameName } = await supabase
-                .from('user_items')
-                .select('name')
-                .eq('user_id', user.id)
-                .eq('type', 'saved_exam')
-                .like('name', `${title}%`);
+        if (title && sameNameR) {
+            const { data: sameName } = unwrap(sameNameR);   // [12/22] 위에서 같이 보낸 조회
 
             const taken = new Set((sameName || []).map((x: { name: string }) => x.name));
             if (taken.has(title)) {
@@ -148,29 +170,44 @@ export async function POST(req: NextRequest) {
             //   '문항 원본을 불러오지 못했습니다'. 이제 문항만 직접 읽고, 검색과 같은 '범위 밖 문항 목록'(30분 캐시)으로 거른다.
             //   결과 집합은 같다: sorted 이면서 범위 밖이 아닌 문항 + 이 회원이 쓸 수 있는 전용 개인DB 문항.
             //   범위 밖 목록 함수가 없으면(null) 예전 길로 간다.
-            const ineligible = await wholeCatalogIneligible(catalog);
+            // [12/22] 범위 밖 목록(30분 기억)·문항·그림은 같은 id 목록으로 읽고 서로 기다릴 이유가 없다 → 동시에. 오류 검사 순서는 그대로(문항 → 개수 → 그림).
+            const [ineligibleR, questionsR, imagesR] = await Promise.all([
+                settle(wholeCatalogIneligible(catalog)),
+                settle(admin.from('questions').select(QUESTION_COLS).in('id', ids)),
+                settle(admin.from('question_images').select('*').in('question_id', ids)),
+            ]);
+            const ineligible = unwrap(ineligibleR);
             let qData: any[] | null = null, qError: any = null;
+            // [12/22] 예비 길(범위 밖 목록을 못 받았을 때). 범위 규칙(자료 6,946개분)은 여기서만 만든다 — 전에는 저장마다 만들고 버렸다. 부르는 시점의 catalog 를 쓴다.
+            const viaCandidates = async () => {
+                const scope = resolveScope(catalog, catalog.filter(db=>!db.availability).map(db=>db.id));
+                const res = await admin.rpc('question_bank_candidates', {p_scope:scope}).select('*').in('id', ids).returns<any[]>();
+                qData = res.data as any[] | null; qError = res.error;
+            };
             if (ineligible) {
-                const out = new Set(ineligible);
-                const res = await admin.from('questions').select('*').in('id', ids);
+                const res = unwrap(questionsR);
                 qError = res.error;
                 if (!qError) {
                     const rows = (res.data || []) as any[];
                     const okPrivate = new Set((await stripPrivate(rows.filter(r => r.work_status === 'private'))).map(r => r.id));
-                    qData = rows.filter(r => (r.work_status === 'sorted' && !out.has(r.id)) || okPrivate.has(r.id));
+                    const pick = (list: string[]) => { const out = new Set(list); return rows.filter(r => (r.work_status === 'sorted' && !out.has(r.id)) || okPrivate.has(r.id)); };
+                    qData = pick(ineligible);
+                    // [12/22] 기억본 자료 목록으로 걸러서 모자라면, 방금 등록된 자료의 문항일 수 있다 → 새 목록으로 한 번 더 확인한다(전에는 늘 새 목록이었다).
+                    if (qData.length !== ids.length && !catalogFresh) {
+                        catalog = [...await availableCatalog(), ...mine]; catalogFresh = true;
+                        const again = await wholeCatalogIneligible(catalog);
+                        if (again) qData = pick(again);
+                        else await viaCandidates();   // [12/22] 새 목록의 범위 밖 목록을 못 받으면(null) 전처럼 예비 길로 — 모자란 채로 거절하지 않는다
+                    }
                 }
             } else {
-                const res = await admin.rpc('question_bank_candidates', {p_scope:scope}).select('*').in('id', ids).returns<any[]>();
-                qData = res.data as any[] | null; qError = res.error;
+                await viaCandidates();
             }
 
             if (qError) { console.error('[SaveAPI] question fetch error', qError.code, qError.message); throw new Error("문항 원본을 불러오지 못했습니다."); }
             if(!Array.isArray(qData) || qData.length!==ids.length) throw new Error("선택한 문항 중 이용할 수 없는 문항이 있습니다. 목록을 확인해주세요.");
 
-            const { data: imgRows, error: imgError } = await admin
-                .from('question_images')
-                .select('*')
-                .in('question_id', ids);
+            const { data: imgRows, error: imgError } = unwrap(imagesR);
 
             if (imgError) throw new Error('문항 그림을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.');
 
@@ -351,7 +388,7 @@ export async function POST(req: NextRequest) {
         });
 
         if (!result || result.questionCount!==ids.length) throw new Error("시험지 문항 수가 일치하지 않습니다.");
-        validateHml(result.hmlContent);
+        // [12/22] 여기서 따로 하던 구조 검사(validateHml)는 뺐다 — stampMemberId 가 같은 문자열을 표시 전에 한 번, 표시 뒤에 한 번 검사한다(member-stamp.ts). 평균 3.9MB 통째 파싱이 세 번 → 두 번.
         result.hmlContent = stampMemberId(result.hmlContent, user.email);
 
         // 5. Upload to Storage
@@ -361,17 +398,6 @@ export async function POST(req: NextRequest) {
         // locked는 기존 exams 회원 정책의 첫 폴더(auth.uid())와 다르다.
         // 차감 전후 모두 서버만 읽고 쓸 수 있으며 받기 API는 저장 증거를 확인한다.
         const filePath = `locked/${user.id}/${storageFilename}`;
-
-        const { error: uploadError } = await admin
-            .storage
-            .from('exams')
-            .upload(filePath, result.hmlContent, {
-                contentType: 'application/xml',
-                upsert: false
-            });
-
-        if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`);
-        uploadedPaths.push(filePath);
 
         // 6. Metadata Sidecar
         const totalDifficulty = questions.reduce((sum: number, q: any) => sum + (Number(q.difficulty) || 0), 0);
@@ -393,14 +419,19 @@ export async function POST(req: NextRequest) {
             created_at: new Date().toISOString()
         };
 
-        const {error:sidecarError} = await admin.storage
-            .from('exams')
-            .upload(`locked/${user.id}/${fileId}.json`, JSON.stringify(metaData), {
-                contentType: 'application/json',
-                upsert: false
-            });
+        // [12/22] 한글 파일과 편집 정보 json 을 동시에 올린다(전에는 차례로 — json 은 한글 파일 올리기가 끝나길 기다릴 이유가 없다).
+        //   오류 문구·순서는 그대로. 올라갔거나 올라갔을 수 있는 경로는 먼저 전부 적어 둬, 한쪽만 실패해도 아래 되돌리기가 둘 다 지운다(없는 파일 삭제는 무해).
+        const sidecarPath = `locked/${user.id}/${fileId}.json`;
+        const [hmlUp, sidecarUp] = await Promise.all([
+            settle(admin.storage.from('exams').upload(filePath, result.hmlContent, { contentType: 'application/xml', upsert: false })),
+            settle(admin.storage.from('exams').upload(sidecarPath, JSON.stringify(metaData), { contentType: 'application/json', upsert: false })),
+        ]);
+        if (!hmlUp.ok || !hmlUp.value.error) uploadedPaths.push(filePath);
+        if (!sidecarUp.ok || !sidecarUp.value.error) uploadedPaths.push(sidecarPath);
+        const { error: uploadError } = unwrap(hmlUp);
+        if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`);
+        const { error: sidecarError } = unwrap(sidecarUp);
         if(sidecarError) throw new Error('시험지 편집 정보를 저장하지 못했습니다.');
-        uploadedPaths.push(`locked/${user.id}/${fileId}.json`);
 
         // 7. DB Item
         const session = req.headers.get('x-qb-session-id') || '';

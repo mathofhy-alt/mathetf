@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { memberOnly } from '@/lib/requireMember';
+import { memberOnly, requestUser } from '@/lib/requireMember';
 import { createAdminClient } from '@/utils/supabase/server-admin';
 import { canSeeSolutions } from '@/lib/questions/imageAccess';
 import { loadCardImages } from '@/lib/questions/cardImages';
-import { createClient } from '@/utils/supabase/server';
+import { makeRateLimiter } from '@/lib/questions/rateLimit';
 import { previewAccess } from '@/lib/predictAccess';
 import { BundleError } from '@/lib/planBundles';
 
@@ -17,22 +17,10 @@ export const dynamic = 'force-dynamic';
  * - 검색 라우트와 동일한 보안 수준: 서비스 롤 + 요청당 ID 상한 + IP 속도제한.
  */
 
-const IDS_MAX = 20;            // 요청당 문제 ID 상한 (클라이언트 청크 크기와 맞춤)
-const RATE_WINDOW_MS = 60_000;
-const RATE_MAX = 200;          // 검색 1회당 이미지 요청 ~5회 발생 → 검색(40/분)보다 높게
-const hits: Map<string, { count: number; resetAt: number }> = (globalThis as any).__qimages_hits || new Map();
-(globalThis as any).__qimages_hits = hits;
-
-function rateLimited(ip: string): boolean {
-    const now = Date.now();
-    const rec = hits.get(ip);
-    if (!rec || now > rec.resetAt) {
-        hits.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-        return false;
-    }
-    rec.count++;
-    return rec.count > RATE_MAX;
-}
+// [12/22] 요청당 문항 상한은 20 그대로 둔다. 50 으로 올려 봤으나 화면이 여전히 20개씩 보내 왕복이 줄지 않고, 한 IP 가 분당 받을 수 있는 그림만 늘어(4,000 → 10,000) 되돌렸다.
+const IDS_MAX = 20;
+// [12/22] 같은 함수가 세 라우트에 복사돼 있어 lib/questions/rateLimit 로 모았다. 한도(분당 200)·기억 이름은 그대로.
+const rateLimited = makeRateLimiter('__qimages_hits', 200);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -62,7 +50,7 @@ export async function POST(req: NextRequest) {
     const supabase = createAdminClient();
     try {
         if (body?.preview) {
-            const { data: { user } } = await createClient().auth.getUser();
+            const user = await requestUser();   // [12/22] 위 memberOnly 가 확인한 결과를 같이 쓴다(인증 서버 왕복 1번 줄임)
             if (!user) return NextResponse.json({ error: '로그인이 필요합니다.' }, { status: 401 });
             await previewAccess(user, 'predict', ids, body);
         }

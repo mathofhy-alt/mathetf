@@ -18,9 +18,13 @@ export default function ClientReleaseGuard() {
         };
         void check();
         const timer = window.setInterval(check, 60_000);
-        document.addEventListener('visibilitychange', check);
-        window.addEventListener('focus', check);
-        return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', check); window.removeEventListener('focus', check); };
+        // [12/22] 탭으로 돌아오면 visibilitychange 와 focus 가 연달아 나서 같은 확인이 2번 나갔다 — 2초 안의 두 번째는 건너뛴다(복귀 즉시 확인·60초 주기는 그대로)
+        let lastResume = 0;
+        // [12/22] 숨길 때도 visibilitychange 가 난다 — 그때 시각을 찍으면 2초 안에 돌아온 복귀 확인을 건너뛰므로 숨김은 세지 않는다
+        const resume = () => { if (document.visibilityState === 'hidden') return; if (Date.now() - lastResume < 2000) return; lastResume = Date.now(); void check(); };
+        document.addEventListener('visibilitychange', resume);
+        window.addEventListener('focus', resume);
+        return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', resume); window.removeEventListener('focus', resume); };
     }, []);
     if (!stale) return null;
     return <div role="dialog" aria-modal="true" aria-label="사이트 업데이트 안내" style={{ position:'fixed', inset:0, zIndex:2147483647, background:'rgba(15,23,42,.9)', display:'grid', placeItems:'center', padding:24 }}>

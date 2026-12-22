@@ -10,6 +10,7 @@ import StorageContextMenu from './StorageContextMenu';
 import MoveToFolderModal from './MoveToFolderModal';
 import InputModal from '../common/InputModal';
 import { isNaesinFolder, isVirtualFolder, type Folder, type UserItem } from '@/types/storage';
+import { distrustPrefetch, markStorageChanged, notePrefetchSeen, prefetchIsFresh, rememberExamTree } from './folderTreeCache';
 
 interface FolderExplorerProps {
     onItemSelect: (item: UserItem) => void;
@@ -73,7 +74,8 @@ export default function FolderExplorer({ onItemSelect, onGroupSelect, selectedId
         const k = keyOf(fid);
         setLoadingKey(k);
         try {
-            const res = await fetch(`/api/storage/folders?parentId=${fid ?? 'root'}${typeParam}`);
+            // [12/22] 시험지 창은 그 폴더의 시험지만 받는다(itemsOnly) — 하위 폴더는 이미 받은 나무에서 뽑으므로 서버가 따로 읽을 필요가 없다
+            const res = await fetch(`/api/storage/folders?parentId=${fid ?? 'root'}${typeParam}${filterType === 'exam' ? '&itemsOnly=1' : ''}`);
             const data = await res.json();
             if (!res.ok) throw Error(data.error);
             setItemsBy(p => ({ ...p, [k]: data.items || [] }));
@@ -81,8 +83,16 @@ export default function FolderExplorer({ onItemSelect, onGroupSelect, selectedId
         finally { setLoadingKey(c => c === k ? null : c); }
     };
     const firstLoad = useRef(true);
+    const treeLoaded = useRef(!!initialData);   // 폴더 나무를 한 번이라도 받았나(빈 나무를 「받은 것」으로 기억하지 않게)
+    // [12/22] 같은 목록을 겹쳐 받던 것 정리 — 전에는 저장·삭제 한 번에 부모 미리받기 1 + 탐색기(refreshKey) 1 + 탐색기(initialData 가 바뀌어서) 1 = 3번,
+    //   그리고 세션에서 한 번이라도 저장한 뒤로는 방금 받은 미리받기가 있어도 창을 열 때마다 다시 받았다.
+    //   이제 목록의 주인은 부모 미리받기 하나다: 부모가 새 목록을 주면 받아 끼우기만 하고(아래 두 번째 효과), refreshKey 는 그 목록을 기다린다(세 번째 효과).
+    //   탐색기가 직접 받는 경우는 ① 미리받기 없이 뜰 때 ② 새로고침·실패 복구(reloadTick) ③ 탐색기에서 무언가 바꾼 뒤라 미리받기가 낡았을 수 있을 때.
+    // [12/22 검토 반영] 본 미리받기에는 그때의 refreshKey 를 적어 둔다 — 탐색기가 떠 있지 않은 사이 저장·삭제가 있었는데 부모가 새 목록을 못 받았으면(같은 객체 그대로) 뜰 때 직접 받는다.
+    //   고르기 전용 창은 refreshKey 를 받지 않으므로(항상 0) 적지 않는다.
+    const seenKey = picker ? undefined : refreshKey;
     useEffect(() => {
-        if (firstLoad.current && initialData && reloadTick === 0 && refreshKey === 0) { firstLoad.current = false; return; }
+        if (firstLoad.current && initialData && reloadTick === 0 && prefetchIsFresh(initialData, seenKey)) { firstLoad.current = false; notePrefetchSeen(initialData, seenKey); return; }
         firstLoad.current = false;
         let alive = true;
         // [2026-09-14 전수조사] 이 탐색기는 시험지 출제 화면의 (숨겨진) 보관함 모달 안에 항상 마운트돼
@@ -95,6 +105,7 @@ export default function FolderExplorer({ onItemSelect, onGroupSelect, selectedId
                 .then(data => {
                     if (!alive) return;
                     const folders: Folder[] = data.folders || [];
+                    treeLoaded.current = true;
                     setAllFolders(folders);
                     // 다른 폴더 캐시는 버리고(밖에서 바뀌었을 수 있다) 맨 바깥만 새로 채운다
                     setItemsBy({ [ROOT]: data.items || [] });
@@ -107,7 +118,61 @@ export default function FolderExplorer({ onItemSelect, onGroupSelect, selectedId
         });
         return () => { alive = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [reloadTick, refreshKey, filterType, initialData]);
+    }, [reloadTick, filterType]);
+
+    // [12/22] 부모가 새 미리받기를 주면 다시 받지 않고 그대로 끼운다. 보던 폴더에는 머물고, 그 폴더 목록만 다시 받는다(폴더 안에 저장한 시험지가 보이도록).
+    const prevInitial = useRef(initialData);
+    // [12/22 검토 반영] 저장·삭제가 요청 한 번 걸리는 시간 안에 두 번 이어지면 부모의 미리받기 두 개가 동시에 떠서, 먼저 출발한 것이 나중에 도착할 수 있다(지운 시험지가 다시 보임).
+    //   waiting = 아직 미리받기가 안 온 알림 수, racing = 그 대기 중에 알림이 또 왔다 → 이때는 도착하는 미리받기를 끼우지 않고 탐색기가 직접 받은 목록만 쓴다.
+    const waiting = useRef(0);
+    const racing = useRef(false);
+    useEffect(() => {
+        if (prevInitial.current === initialData) return;
+        prevInitial.current = initialData;
+        if (!initialData) return;
+        if (waiting.current > 0) {
+            waiting.current--;
+            if (racing.current) { distrustPrefetch(initialData); if (waiting.current === 0) racing.current = false; return; }
+        }
+        notePrefetchSeen(initialData, seenKey);
+        const folders: Folder[] = initialData.folders || [];
+        const rootItems: UserItem[] = initialData.items || [];
+        treeLoaded.current = true;
+        setAllFolders(folders);
+        const cur = curRef.current;
+        const stay = cur && folders.some(f => f.id === cur) ? cur : null;
+        // 보던 폴더의 목록은 새로 받을 때까지 그대로 둔다(뼈대 화면이 깜빡이지 않게). 나머지 폴더 캐시는 버린다
+        setItemsBy(p => (stay && p[stay] ? { [ROOT]: rootItems, [stay]: p[stay] } : { [ROOT]: rootItems }));
+        if (cur && !stay) setCurrentFolderId(null);   // 보던 폴더가 없어졌으면 바깥으로
+        else if (cur) void loadFolder(cur);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [initialData]);
+
+    // [12/22] 저장·삭제 알림(refreshKey): 부모가 미리받기를 다시 받아 위 효과로 넘겨주므로 여기서는 받지 않는다.
+    //   미리받기를 안 쓰는 창이면 전처럼 바로 받고, 5초 안에 새 미리받기가 안 오면(부모 요청 실패) 직접 받는다.
+    const prevRefresh = useRef(refreshKey);
+    useEffect(() => {
+        if (prevRefresh.current === refreshKey) return;
+        prevRefresh.current = refreshKey;
+        if (!initialData) { setReloadTick(t => t + 1); return; }
+        if (waiting.current > 0) { racing.current = true; setReloadTick(t => t + 1); }   // 앞선 알림의 미리받기가 아직 안 왔다 → 순서를 믿을 수 없으니 직접 받는다
+        waiting.current++;
+        const timer = setTimeout(() => {
+            const lost = waiting.current > 0 && !racing.current;
+            waiting.current = 0; racing.current = false;
+            if (lost) setReloadTick(t => t + 1);
+        }, 5000);
+        return () => clearTimeout(timer);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [refreshKey]);
+
+    // [12/22] 저장 위치 창이 바로 그릴 수 있게, 받은 폴더 나무를 탭 안에 기억해 둔다(회원 id 로 묶음)
+    useEffect(() => {
+        if (filterType !== 'exam' || !treeLoaded.current) return;
+        let alive = true;
+        void createClient().auth.getSession().then(({ data: { session } }) => { if (alive && session) rememberExamTree(session.user.id, allFolders); }).catch(() => { });
+        return () => { alive = false; };
+    }, [allFolders, filterType]);
 
     // 폴더에 들어가면 처음 한 번만 그 폴더 시험지를 받는다
     useEffect(() => {
@@ -137,6 +202,7 @@ export default function FolderExplorer({ onItemSelect, onGroupSelect, selectedId
 
     // ── 바꾸기(화면 먼저, 서버는 뒤에서) ───────────────────────
     const send = async (url: string, method: string, body?: any) => {
+        markStorageChanged();   // [12/22] 이 뒤로는 부모가 전에 받아 둔 목록이 낡았을 수 있다 → 다음에 탐색기가 뜰 때 다시 받는다
         // keepalive — 옮기자마자 창을 닫거나 다른 페이지로 가도 저장 요청이 끝까지 간다
         const res = await fetch(url, { method, keepalive: true, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
         let data: any = {};

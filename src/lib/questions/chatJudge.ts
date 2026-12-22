@@ -1,11 +1,11 @@
 // [12/10] 'AI로 만들기' — 후보 문항을 AI 가 직접 읽고 요청에 맞는지 가린다.
 //   그전에는 단원·태그·대표 유형·해설 앞 300자(수식 없음)만으로 골라, 세부 조건(「귀류법 '빈칸'」「원의 '접선의 방정식'」)이 빠졌다(시험 20요청 중 맞는 문항 49%).
 //   재료는 question_statement.stem_eq / sol_eq (수식을 제자리에 둔 발문·해설, scripts/fill_statement.py 가 채운다).
-import type { Candidate, ChatPlan } from './chatPlan';
+import type { Candidate, ChatMeter, ChatPlan } from './chatPlan';
 import { pickSpread } from './chatPlan';
 
 export type ReadText = { stem: string; sol: string };
-/** 문항 글 읽기 — withSol 이 false 면 발문만(가볍게 600개까지), true 면 해설도 */
+/** 문항 글 읽기 — withSol 이 false 면 발문만(가볍게 600개까지), true 면 해설([12/22] 발문은 앞에서 받은 것을 다시 쓰므로 안 줘도 된다) */
 export type TextsOf = (ids: string[], withSol: boolean) => Promise<Map<string, ReadText>>;
 
 /** 프로세스 안 누적(시험의 비용 계산용) */
@@ -56,13 +56,20 @@ async function callJudge(user: string): Promise<{ text: string; inTok: number; c
 }
 
 /** 문항들이 요청에 맞는 정도(0·1·2). 판정에 실패한 묶음의 문항은 결과에 없다 */
-export async function judgeFit(ask: string, items: { id: string; stem: string; sol: string }[]): Promise<Map<string, number>> {
+export async function judgeFit(ask: string, items: { id: string; stem: string; sol: string }[], meter?: ChatMeter): Promise<Map<string, number>> {
     const out = new Map<string, number>();
     const chunks: typeof items[] = [];
     for (let i = 0; i < items.length; i += 20) chunks.push(items.slice(i, i + 20));   // 40개씩 주면 번호를 덜 적었다(홀짝 점화식 10개 요청에 3개만)
     await Promise.all(chunks.map(async chunk => {
         const body = chunk.map((x, i) => `[${i + 1}] ${x.stem.slice(0, 400)}\n  해설: ${x.sol.slice(0, 450)}`).join('\n');
-        const { text, inTok, cached, outTok } = await callJudge(`강사의 요청: ${ask}\n\n문항 목록:\n${body}`);
+        // [12/22] 묶음 하나가 실패(응답 오류·시간 초과)해도 나머지 묶음의 판정은 살린다 — 전에는 Promise.all 이 통째로 실패해
+        //   이미 받은 판정까지 버리고 읽기 전 방식으로 돌아갔다. 실패한 묶음의 문항은 「안 읽은 것」으로 남는다(위 주석 그대로).
+        if (meter) meter.judgeCalls++;
+        let res;
+        try { res = await callJudge(`강사의 요청: ${ask}\n\n문항 목록:\n${body}`); }
+        catch (e) { if (meter) meter.judgeFailed++; console.error('[chatJudge] 묶음 판정 실패', (e as Error).message); return; }
+        const { text, inTok, cached, outTok } = res;
+        if (meter) { meter.tokIn += inTok; meter.tokCached += cached; meter.tokOut += outTok; }
         judgeUsage.calls++; judgeUsage.inputTokens += inTok; judgeUsage.cachedTokens += cached; judgeUsage.outputTokens += outTok; judgeUsage.read += chunk.length;
         // [12/10] 문항마다 점수를 받으니 AI 가 일부 번호를 빼먹어 같은 요청의 결과가 흔들렸다(꼭 맞는 것 3·6·10개) — 맞는 번호·가까운 번호 목록으로 받고, 안 적힌 것은 0
         let j: any;
@@ -80,8 +87,9 @@ export type Refined = { chosen: Candidate[]; exact: number; near: number; rest: 
  * 후보를 읽고 골라 담는다. 맞는 것(2) → 가까운 것(1) → 아직 안 읽은 후보 → 아님(0) 순으로 채운다.
  * 읽을 후보는 요청 낱말이 발문에 많이 들어 있는 순으로 앞세운다(같으면 기존 순서). 실패하면 null — 부르는 쪽이 기존 방식으로 고른다.
  */
-export async function refineByReading(ask: string, tokens: string[], cands: Candidate[], count: number, order: ChatPlan['order'], textsOf: TextsOf): Promise<Refined | null> {
+export async function refineByReading(ask: string, tokens: string[], cands: Candidate[], count: number, order: ChatPlan['order'], textsOf: TextsOf, meter?: ChatMeter): Promise<Refined | null> {
     if (cands.length <= 1) return null;
+    const tj = Date.now();
     try {
         const pool = cands.slice(0, 600);
         const stems = await textsOf(pool.map(c => c.id), false);
@@ -91,7 +99,9 @@ export async function refineByReading(ask: string, tokens: string[], cands: Cand
         const R = Math.min(ranked.length, Math.max(60, Math.min(120, count * 4)));
         const top = ranked.slice(0, R);
         const texts = await textsOf(top.map(c => c.id), true);
-        const fit = await judgeFit(ask.slice(0, 500), top.filter(c => texts.get(c.id)?.stem).map(c => ({ id: c.id, ...texts.get(c.id)! })));
+        // [12/22] 발문은 위에서 받은 것을 다시 쓴다(같은 표·같은 행) — 라우트의 두 번째 조회는 해설만 받는다
+        const stemOf = (id: string) => stems.get(id)?.stem || texts.get(id)?.stem || '';
+        const fit = await judgeFit(ask.slice(0, 500), top.filter(c => stemOf(c.id)).map(c => ({ id: c.id, stem: stemOf(c.id), sol: texts.get(c.id)?.sol || '' })), meter);
         if (!fit.size) return null;
         const exact = top.filter(c => fit.get(c.id) === 2), near = top.filter(c => fit.get(c.id) === 1);
         // 아님(0)으로 본 문항도 맨 뒤에 남겨 둔다 — 판정이 인색하면 요청 개수를 못 채웠다(10개 요청에 3개). 예전 방식보다 적게 담지는 않는다
@@ -104,6 +114,8 @@ export async function refineByReading(ask: string, tokens: string[], cands: Cand
         return { chosen: pickSpread(all, all.length, order), exact: a.length, near: b.length, rest: c.length + d.length, read: fit.size };
     } catch {
         return null;
+    } finally {
+        if (meter) meter.judgeMs += Date.now() - tj;   // [12/22] 문항 글 읽기 + 판정에 걸린 시간
     }
 }
 

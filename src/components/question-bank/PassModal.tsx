@@ -12,18 +12,9 @@ import { REPORT_REWARD_LABEL, REPORT_REWARD_POINTS } from '@/lib/report-reward';
 
 export type PassInfo = { sheetLeft: number; sheetExpiresAt: string | null; unlimited: boolean; paywall?: boolean; admin?: boolean; passUntil: string | null; freeLeft: number; freeExamLeft: number; freeBundleLeft: number; freePredictLeft: number; predictDayLeft: number; predictWeekLeft: number; examUntil: string | null; examLeft: number; onceLeft: number; viewers?: number | null };
 
-const md = (iso: string) => { const d = new Date(iso); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
-
-/** 하단 바·마이페이지에 쓰는 한 줄 (10/7) */
-export function passLine(p: PassInfo | null, examOnly = false): string {   // examOnly: 시험지 만들기 화면 — 좁은 바에 저장 횟수만
-    if (!p) return '';
-    if (examOnly) return `이번 주 무료 ${p.freeExamLeft}회 남음 · 월요일 0시에 다시 채워져요 · 시험지 1장권 ${p.sheetLeft}장${p.sheetExpiresAt ? ` (${md(p.sheetExpiresAt)}까지 사용)` : ''}${p.passUntil ? ` · 강사 이용권 ${md(p.passUntil)}까지` : p.unlimited ? ' · 저장 무제한' : ''}${p.examUntil ? ` · 시험대비권 ${md(p.examUntil)}까지 (시험지·프린트 합쳐 ${p.examLeft}건 남음)` : ''}`;
-    if (p.passUntil) return `이용권 ${md(p.passUntil)}까지`;
-    if (p.unlimited) return '';
-    const extra = p.onceLeft > 0 ? ` · 1회권 ${p.onceLeft}장` : '';
-    if (p.examUntil) return `시험대비권 ${md(p.examUntil)}까지 · 시험지·프린트 합쳐 ${p.examLeft}건 남음 · 예상문제 횟수 제한 없음${extra}`;
-    return `이번 주 무료 시험지 ${p.freeExamLeft}회 · 시험지 1장권 ${p.sheetLeft}장 · 프린트 ${p.freeBundleLeft}건 · 예상 오늘 ${p.predictDayLeft}회·이번 주 ${p.predictWeekLeft}회 남음${extra}`;
-}
+// [12/22] passLine 본체는 src/lib/qbPassLine.ts 로 옮김(문구는 그대로). 여기서는 옛 import 가 깨지지 않게 다시 내보내기만 한다.
+//   첫 화면이 이 한 줄 때문에 결제 창 묶음(payments/client·PointsPicker·RefundPolicyModal)을 같이 끌어오지 않게 하려는 준비다.
+export { passLine } from '@/lib/qbPassLine';
 
 /**
  * 이용권 결제 창 (10/7, 11/5 3단). 무료 횟수를 다 쓰고 저장하려 할 때, 또는 직접 열 때.

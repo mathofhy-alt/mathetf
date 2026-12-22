@@ -150,6 +150,10 @@ export default function GuidedTour({ steps, run, onClose, onStepChange }: Props)
         );
     }
 
+    // [12/22] 투어를 돌리지 않으면 아무것도 그리지 않는다 — 전에는 run=false 여도 <Joyride> 를 그려서
+    //   로그인한 진입마다(데스크톱·모바일 모두) react-joyride 청크를 받았다. 투어를 켜는 순간(「화면 안내」·?tour=1) 처음 받는다.
+    if (!run || steps.length === 0) return null;
+
     // ===== 데스크탑: react-joyride 스포트라이트 =====
     const joyrideSteps = steps.map((s) => ({
         target: s.target,

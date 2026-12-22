@@ -58,12 +58,26 @@ def reset_hwp():
     os.system('taskkill /F /IM Hwp.exe >NUL 2>&1')
 
 
+# [12/22] 구간별 시간 기록 — 변환 시간이 쪽당 1.3초쯤인데 어디서 드는지(한글 열기·쪽 나눔·PDF 저장) 기록이 없었다.
+#   시간만 재서 worker.log 「완료」 줄 끝에 덧붙인다. 변환 동작·DB 에 적는 값(pages·sec)은 그대로다.
+T = {}
+def lap(key, since):
+    try: T[key] = round(time.time() - since, 1)
+    except Exception: pass
+    return time.time()
+
+
 def convert(src, dst):
+    t = time.time()
     h = hwp()
+    t = lap('한글준비', t)                                   # 한글이 꺼져 있었으면 띄우는 시간(평소 0)
     if not h.Open(src, 'HWPML2X', 'forceopen:true'): raise RuntimeError('한글이 파일을 열지 못함')
     try:
+        t = lap('열기', t)
         pages = h.PageCount
+        t = lap('쪽수', t)                                   # 쪽 수 묻기(조판이 여기서 끝나는지는 기록을 모아 봐야 안다)
         if not h.SaveAs(dst, 'PDF', ''): raise RuntimeError('PDF 저장 실패')
+        lap('PDF저장', t)
     finally:
         h.Clear(1)
     return pages
@@ -90,6 +104,15 @@ def stamp(path):
     doc.close()
 
 
+def detail(src, dst):
+    """[12/22] 「완료」 줄 끝에 붙이는 구간별 시간(초)과 파일 크기(KB). 기록용이라 실패해도 빈 글자만 돌려준다."""
+    try:
+        kb = lambda p: round(os.path.getsize(p) / 1024)
+        return '| ' + ' '.join(f'{k} {v}' for k, v in T.items()) + f' | hml {kb(src)}KB pdf {kb(dst)}KB'
+    except Exception:
+        return ''
+
+
 def one():
     rows = http('GET', '/rest/v1/pdf_jobs?select=id,stamp&status=eq.pending&order=created_at&limit=1')
     if not rows: return False
@@ -100,14 +123,20 @@ def one():
     owned = ('&status=eq.working&worker=eq.' + urllib.parse.quote(NAME, safe='')
              + '&started_at=eq.' + urllib.parse.quote(got[0]['started_at'], safe=''))
     t0 = time.time(); src = os.path.join(WORK, jid + '.hml'); dst = os.path.join(WORK, jid + '.pdf')
+    T.clear()
     try:
         open(src, 'wb').write(http('GET', f'/storage/v1/object/pdf-jobs/{jid}.hml', raw=True, timeout=120))
+        t = lap('받기', t0)
         try: pages = convert(src, dst)
         except Exception:
+            T['재시도'] = 1                                    # 아래 구간 시간은 두 번째 시도의 것
             reset_hwp(); pages = convert(src, dst)            # 한글이 죽었으면 한 번 다시
+        t = lap('변환', t)                                   # 열기+쪽수+PDF저장(+재시도) 전체
         if rows[0].get('stamp', True): stamp(dst)
+        t = lap('로고', t)
         http('POST', f'/storage/v1/object/pdf-jobs/{jid}.pdf', open(dst, 'rb').read(),
              {'Content-Type': 'application/pdf', 'x-upsert': 'true'}, timeout=120)
+        lap('올리기', t)
         sec = round(time.time() - t0, 1)
         done = patch(jid, {'status': 'done', 'done_at': 'now', 'pages': pages, 'sec': sec}, owned)
         if not done:
@@ -115,7 +144,7 @@ def one():
                  {'Content-Type': 'application/json'})
             log('완료 취소(상태 또는 소유권 변경)', jid)
             return True
-        log('완료', jid, pages, '쪽', sec, '초')
+        log('완료', jid, pages, '쪽', sec, '초', detail(src, dst))
     except Exception as e:
         log('실패', jid, repr(e)[:300]); log(traceback.format_exc()[-800:])
         try: patch(jid, {'status': 'error', 'done_at': 'now', 'error': repr(e)[:300]}, owned)

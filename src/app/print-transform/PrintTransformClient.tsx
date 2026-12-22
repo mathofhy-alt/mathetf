@@ -24,6 +24,7 @@ interface CropItem {
     widened?: boolean;                  // 같은 단원에 문항이 없어 과목 전체로 넓혀 찾았음
     found?: boolean | null;             // 프린트 문제를 DB 에서 찾았음(원본·같은 틀), null = 찾기 실패로 모름
     error?: string;
+    held?: any;                         // [12/22] 찾기는 됐는데 본문·그림만 못 받은 찾기 응답 — 「다시 찾기」가 본문·그림만 다시 받는다
 }
 
 let _cid = 0;
@@ -41,8 +42,20 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
     const pdfRef = useRef<any>(null);
     const renderSeq = useRef(0);
     const receiptRef = useRef('');
-    const matchQueue = useRef(Promise.resolve());
     const matchEpoch = useRef(0);
+    // [12/22] 찾기 작업 줄 — 전에는 앞 문제의 영수증을 다음 요청에 넘겨야 해서 무조건 하나씩 찾았다(10문제면 1분 넘게).
+    //   서버가 「이 영수증에 덧붙일 수 있다」(appendable)고 답한 뒤에는 같은 영수증으로 2개까지 동시에 찾는다
+    //   (3개는 식은 인스턴스 여러 곳이 전체 발문 풀을 동시에 받을 수 있어, 재 본 뒤에 올린다).
+    //   그 답이 없으면(DB 함수 적용 전·옛 서버) 예전처럼 하나씩 — 첫 문제는 영수증이 아직 없으므로 언제나 혼자 먼저 간다.
+    const appendOk = useRef(false);
+    const slots = useRef({ running: 0, waiting: [] as (() => void)[] });
+    const pumpSlots = () => {
+        const s = slots.current;
+        const limit = appendOk.current && receiptRef.current ? 2 : 1;
+        while (s.running < limit && s.waiting.length) { s.running++; s.waiting.shift()!(); }
+    };
+    const takeSlot = () => new Promise<void>((resolve) => { slots.current.waiting.push(resolve); pumpSlots(); });
+    const freeSlot = () => { slots.current.running--; pumpSlots(); };
     // [10/22 대표 시안] 두 단계 화면 — ① 자르기(PDF 크게, 자른 문제는 오른쪽 좁은 줄) ② 고르기(PDF 숨기고 후보를 넓게, 접기 없이 전체)
     //   예전엔 PDF 오른쪽 좁은 칸에 후보가 작은 스크롤 상자로 쌓여 문제를 읽기 어려웠다(느티 선생님 문의).
     const [step, setStep] = useState<'crop' | 'pick'>('crop');
@@ -54,7 +67,7 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
         const file = e.target.files?.[0];
         if (!file) return;
         matchEpoch.current++;
-        setLoadingPdf(true); setNumPages(0); setCur(0); setCrops([]); setStep('crop'); setActiveId(null); receiptRef.current = '';
+        setLoadingPdf(true); setNumPages(0); setCur(0); setCrops([]); setStep('crop'); setActiveId(null); receiptRef.current = ''; appendOk.current = false;
         try {
             // [10/21 Clarity] 삼성 인터넷 휴대폰에서 'PDF 여는 중…' 에 멈춰 여러 번 누르다 떠난 세션 — pdf.js 6 기본판은 최신 브라우저 전용이라
             //   구형 브라우저용(legacy) 판으로 바꾸고, 30초 안에 안 열리면 멈춘 채 두지 않고 알린다.
@@ -134,43 +147,58 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
         if (activeId === id) setActiveId(crops.find((c) => c.id !== id)?.id ?? null);
     };
 
+    // 찾기 응답(j) → 카드 표시. 본문·그림이 응답에 실려 왔으면 그대로 쓰고, 없으면 예전처럼 두 라우트로 받는다.
+    // [12/22] 본문·그림만 못 받았으면 찾기 응답을 held 에 들고 있는다 — 전에는 버려서 「다시 찾기」가 사진 읽기·임베딩(유료)을 처음부터 다시 했다.
+    const showCards = async (id: string, j: any) => {
+        const cands = j.candidates || [];
+        const ids = cands.map((q: any) => q.id);
+        let cont: any = { content: j.content }, imgs: any = { images: j.images };
+        if (!j.content || !j.images) {
+            const receiptId = receiptRef.current || j.receiptId;   // 다시 받을 때는 지금 영수증(앞 문항을 모두 담고 있다)
+            // [12/22] 통신이 끊겼을 때는 예전 그대로 — 후보 카드는 뜨고 본문·그림만 빈다
+            [cont, imgs] = await Promise.all([
+                fetch('/api/predict/content', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, receiptId }) }).then((x) => x.json()).catch(() => ({})),
+                fetch('/api/questions/images', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, receiptId, preview: true }) }).then((x) => x.json()).catch(() => ({})),
+            ]);
+        }
+        if (cont.needPass) window.dispatchEvent(new Event('qb-pass-required'));
+        if (cont.error || imgs.error) {
+            setCrops((p) => p.map((c) => c.id === id ? { ...c, loading: false, error: cont.error || imgs.error, held: j } : c));
+            return;
+        }
+        setCrops((p) => p.map((c) => c.id === id ? {
+            ...c, loading: false, held: undefined, reading: j.reading, candidates: cands, widened: !!j.widened, found: j.found,
+            contents: cont.content || {}, images: imgs.images || {},
+            selected: ids.slice(0, 1),
+        } : c));
+    };
+
     // 크롭 → 유사문제 찾기
     const findSimilar = async (id: string, crop = crops.find((c) => c.id === id)) => {
         if (!crop) return;
         setCrops((p) => p.map((c) => c.id === id ? { ...c, loading: true, error: undefined } : c));
         const epoch = matchEpoch.current;
-        const previousMatch = matchQueue.current;
-        let release!: () => void;
-        matchQueue.current = new Promise<void>(resolve => { release = resolve; });
-        await previousMatch;
+        // [12/22] 찾기는 이미 됐고 본문·그림만 못 받은 문제 — 찾기(유료)를 다시 하지 않고 본문·그림만 다시 받는다
+        if (crop.held) {
+            try { await showCards(id, crop.held); }
+            catch { setCrops((p) => p.map((c) => c.id === id ? { ...c, loading: false, error: '오류' } : c)); }
+            return;
+        }
+        await takeSlot();
         try {
             if (epoch !== matchEpoch.current) return;
             const r = await fetch('/api/print/match', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: crop.dataUrl, mimeType: 'image/png', count: 8, receiptId: receiptRef.current || undefined }) });
             const j = await r.json();
             if (epoch !== matchEpoch.current) return;
             if (!r.ok) { if (j.needPass) window.dispatchEvent(new Event('qb-pass-required')); setCrops((p) => p.map((c) => c.id === id ? { ...c, loading: false, error: j.error || '실패' } : c)); return; }
-            const cands = j.candidates || [];
             receiptRef.current = j.receiptId;
-            const ids = cands.map((q: any) => q.id);
+            appendOk.current = j.appendable === true;   // [12/22] 서버가 덧붙이기가 된다고 답했을 때만 다음 문제들을 동시에
             // 내용·이미지 로드
-            const [cont, imgs] = await Promise.all([
-                fetch('/api/predict/content', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, receiptId: j.receiptId }) }).then((x) => x.json()).catch(() => ({})),
-                fetch('/api/questions/images', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, receiptId: j.receiptId, preview: true }) }).then((x) => x.json()).catch(() => ({})),
-            ]);
-            if (cont.needPass) window.dispatchEvent(new Event('qb-pass-required'));
-            if (cont.error || imgs.error) {
-                setCrops((p) => p.map((c) => c.id === id ? { ...c, loading: false, error: cont.error || imgs.error } : c));
-                return;
-            }
-            setCrops((p) => p.map((c) => c.id === id ? {
-                ...c, loading: false, reading: j.reading, candidates: cands, widened: !!j.widened, found: j.found,
-                contents: cont.content || {}, images: imgs.images || {},
-                selected: ids.slice(0, 1),
-            } : c));
+            await showCards(id, j);
         } catch {
             setCrops((p) => p.map((c) => c.id === id ? { ...c, loading: false, error: '오류' } : c));
         } finally {
-            release();
+            freeSlot();
         }
     };
 
@@ -182,7 +210,8 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
         // 소개 문단이 위에 있어 맨 위로 올리면 고르기 화면이 가려진다 — 고르기 영역 머리로
         requestAnimationFrame(() => document.getElementById('pt-pick')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
         // 이전 영수증을 다음 서버 매칭으로 이어 한 영수증의 범위 안에서만 선택한다.
-        for (const c of todo) await findSimilar(c.id, c);
+        // [12/22] 한꺼번에 줄에 세운다 — 몇 개를 동시에 돌릴지는 위 작업 줄(takeSlot)이 정한다(덧붙이기가 안 되면 예전처럼 하나씩, 자른 순서대로)
+        await Promise.all(todo.map((c) => findSimilar(c.id, c)));
     };
 
     const toggleSel = (cropId: string, qid: string) =>

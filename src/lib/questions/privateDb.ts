@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/utils/supabase/server-admin';
 import { createClient } from '@/utils/supabase/server';
+import { headers } from 'next/headers';
 import type { CatalogDb } from './scope';
 import { STORE_ITEM_TYPE } from '@/lib/store/config';
 
@@ -22,8 +23,22 @@ async function currentUser() {
     try { return (await createClient().auth.getUser()).data.user; } catch { return null; }
 }
 
+// [12/22] 한 요청 안에서는 한 번만 계산한다 — 저장·검색 경로가 자료 목록(privateCatalog)과 문항 거르기(stripPrivate)에서 같은 조회를 두 번 돌았다.
+//   기억 범위는 「이 요청」뿐이다(요청마다 새로 생기는 헤더 객체가 열쇠, 요청이 끝나면 같이 사라진다). 시간으로 기억하는 권한 캐시가 아니다.
+//   요청 밖(스크립트·빌드)이거나 열쇠를 못 얻으면 기억 없이 예전처럼 매번 계산한다.
+const perRequest = new WeakMap<object, Promise<PrivateDb[]>>();
 /** 이 회원이 쓸 수 있는 전용 DB — 주인이면서 결제했거나(가격 0 이면 결제 불필요), 운영자면 전부 */
-export async function usablePrivateDbs(): Promise<PrivateDb[]> {
+export function usablePrivateDbs(): Promise<PrivateDb[]> {
+    let key: object | null = null;
+    try { key = headers() as unknown as object; } catch { key = null; }
+    if (!key || typeof key !== 'object') return computeUsablePrivateDbs();
+    const hit = perRequest.get(key);
+    if (hit) return hit;
+    const task = computeUsablePrivateDbs();
+    perRequest.set(key, task);
+    return task;
+}
+async function computeUsablePrivateDbs(): Promise<PrivateDb[]> {
     const user = await currentUser();
     if (!user) return [];
     const sb = createAdminClient();

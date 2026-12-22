@@ -37,7 +37,18 @@ export async function POST(req: NextRequest) {
 
         // 1) 학교 출제 스타일 벡터(평균 임베딩)
         let styleVec: number[] | null = null;
+        // [12/22] DB 함수 predict_style_vec(supabase/migrations/20261222_print-predict_predict_helpers.sql)가 있으면 평균 벡터만 받는다.
+        //   전에는 임베딩 200행(약 3.8MB)을 받아 여기서 평균 낸 뒤 다시 DB 로 보냈다. 기준은 같다(조건에 맞는 200행, 없으면 학교 전체 200행).
+        //   함수가 아직 없거나(PGRST202·42883) 실패하면 아래 옛 방식 그대로.
+        let styleLit: string | null = null;
         if (school) {
+            try {
+                const { data: sv, error: svError } = await supabase.rpc('predict_style_vec', { p_school: school, p_grade: grade || null, p_semester: semester || null });
+                if (!svError && typeof sv === 'string' && sv.startsWith('[') && sv.length > 2) styleLit = sv;
+                else if (!svError && sv === null) styleLit = '';   // 함수는 있는데 학교 문항(임베딩)이 없음 → 아래 옛 조회를 다시 하지 않는다
+            } catch { /* 옛 방식으로 */ }
+        }
+        if (school && styleLit === null) {
             let sq = supabase.from('questions').select('embedding')
                 .eq('school', school).eq('work_status', 'sorted').limit(200);
             if (semester) sq = sq.eq('semester', semester);
@@ -61,8 +72,8 @@ export async function POST(req: NextRequest) {
 
         // 2) 후보 풀 추출
         let pool: any[] = [];
-        if (styleVec) {
-            const vecLit = '[' + styleVec.join(',') + ']';
+        if (styleVec || styleLit) {
+            const vecLit = styleLit || '[' + styleVec!.join(',') + ']';
             const { data, error } = await supabase.rpc('match_predict', {
                 query_embedding: vecLit,
                 target_units: units,
@@ -135,10 +146,13 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
             receiptId,
             questions: picked.slice(0, want),
-            styleUsed: !!styleVec,
+            styleUsed: !!(styleVec || styleLit),
             poolSize: pool.length,
         });
     } catch (e: any) {
-        return NextResponse.json({ error: e.message, needPass: e instanceof BundleError && e.needPass }, { status: e instanceof BundleError ? e.status : 503 });
+        if (e instanceof BundleError) return NextResponse.json({ error: e.message, needPass: e.needPass }, { status: e.status });
+        // [12/22] DB 오류 원문(시간 초과 등)이 화면에 그대로 나가던 것 — 원문은 서버 로그에만 남기고 안내문을 준다
+        console.error('[predict/generate] 실패:', String(e?.message || e || ''));
+        return NextResponse.json({ error: '예상문제를 만들지 못했어요. 잠시 후 다시 시도해 주세요.', needPass: false }, { status: 503 });
     }
 }

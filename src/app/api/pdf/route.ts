@@ -28,23 +28,29 @@ export async function POST(req: NextRequest) {
             if (!UUID_RE.test(body.examId)) return NextResponse.json({ error: '시험지를 찾을 수 없습니다.' }, { status: 400 });
             const { data: item } = await admin.from('user_items').select('reference_id, name, type, details').eq('id', body.examId).eq('user_id', user.id).maybeSingle();
             if (!item || item.type !== 'saved_exam') return NextResponse.json({ error: '시험지를 찾을 수 없습니다.' }, { status: 404 });
-            if (!await savedExamVerified(user.id, body.examId, item.reference_id, item.details?.hml_path))
+            // [12/22] 저장 증거 확인과 기존 PDF 작업 조회는 서로 무관 → 동시에 보낸다(전에는 차례로). 판정·오류 순서는 그대로(증거 → 경로 → 작업 조회).
+            const [verified, lookup] = await Promise.allSettled([
+                savedExamVerified(user.id, body.examId, item.reference_id, item.details?.hml_path),
+                admin.from('pdf_jobs').select('id, status')
+                    .eq('user_id', user.id).eq('kind', 'exam').eq('set_hash', body.examId.toLowerCase())
+                    .in('status', ['pending', 'working', 'done']).order('created_at', { ascending: false }),
+            ]);
+            if (verified.status === 'rejected') throw verified.reason;
+            if (!verified.value)
                 return NextResponse.json({ error: '저장이 완료된 시험지만 받을 수 있습니다. 시험지 만들기에서 다시 저장해 주세요.' }, { status: 403 });
             const lockedPath = item.details?.hml_path;
             if (lockedPath && lockedPath !== `locked/${user.id}/${item.reference_id}.hml`)
                 return NextResponse.json({ error: '시험지 파일 경로를 확인할 수 없습니다.' }, { status: 403 });
-            const { data: existing, error: lookupError } = await admin.from('pdf_jobs').select('id, status')
-                .eq('user_id', user.id).eq('kind', 'exam').eq('set_hash', body.examId.toLowerCase())
-                .in('status', ['pending', 'working', 'done']).order('created_at', { ascending: false });
+            if (lookup.status === 'rejected') throw lookup.reason;
+            const { data: existing, error: lookupError } = lookup.value;
             if (lookupError) throw new Error('진행 중인 PDF를 확인하지 못했습니다.');
             const active = existing?.find(j => j.status === 'pending' || j.status === 'working');
             if (active) return NextResponse.json({ id: active.id });
             for (const done of existing || []) {
                 // 워커 정리로 파일이 없어진 done 작업은 새로 변환한다. 회원 표시 사본도 재사용 가능하다.
-                for (const suffix of ['.m.pdf', '.pdf']) {
-                    const { data } = await admin.storage.from('pdf-jobs').createSignedUrl(`${done.id}${suffix}`, 60);
-                    if (data?.signedUrl) return NextResponse.json({ id: done.id });
-                }
+                // [12/22] 회원 표시 사본·원본 두 파일을 동시에 확인한다(전에는 차례로 두 왕복). 어느 쪽이든 있으면 같은 작업 id 를 돌려주므로 결과는 같다.
+                const signed = await Promise.all(['.m.pdf', '.pdf'].map(suffix => admin.storage.from('pdf-jobs').createSignedUrl(`${done.id}${suffix}`, 60)));
+                if (signed.some(r => r.data?.signedUrl)) return NextResponse.json({ id: done.id });
             }
             const { data: file, error: dlError } = await admin.storage.from('exams').download(lockedPath || `${user.id}/${item.reference_id}.hml`);
             if (dlError || !file) throw new Error('시험지 파일을 찾지 못했습니다.');

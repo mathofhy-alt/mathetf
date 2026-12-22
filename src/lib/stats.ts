@@ -26,9 +26,9 @@ const PAGE = 1000;
 //   questionCount 는 그대로 공개(sorted)만 — 검색 화면 등 '지금 찾을 수 있는 문항' 자리에 쓴다.
 export type SiteStats = { questionCount: number; holdingCount: number; schoolCount: number; recentCount: number; topSchools: string[] };
 
-export async function getSiteStats(): Promise<SiteStats> {
+// [12/22] 실패하면 던지는 판 — 1시간 기억본(src/lib/statsCached.ts)이 0 을 담아 두지 않게 한다. getSiteStats 는 예전처럼 실패 시 0 을 준다.
+export async function getSiteStatsOrThrow(): Promise<SiteStats> {
     const supabase = createAdminClient();
-    const empty: SiteStats = { questionCount: 0, holdingCount: 0, schoolCount: 0, recentCount: 0, topSchools: [] };
 
     // [10/12] 세기 실패를 0 으로 넘기면 안 된다 — 공개 문항 수 조회가 한 번 실패(시간 초과 추정)해 0 이 되고,
     //   홈 '보유 문항 수' 가 교재 문항 6,571 만 1시간 동안 떴다(실제 64,596 + 6,571). 두 번 더 해 보고,
@@ -44,18 +44,30 @@ export async function getSiteStats(): Promise<SiteStats> {
         return count;
     };
 
-    try {
-        const count = await countOf(q => q.eq('work_status', 'sorted'));
-        const privateCount = await countOf(q => q.eq('work_status', 'private'));
-        const recent = await countOf(q => q.in('work_status', ['sorted', 'private']).gte('created_at', new Date(Date.now() - 7 * 864e5).toISOString()));
-
-        // range 로 끝까지. 1,565행이면 2번이면 끝난다.
+    // 학교별 자료 수. 넣는 순서 = id 순으로 읽을 때 학교가 처음 나오는 순서(개수가 같은 학교끼리의 상위 12개 순서가 여기서 정해진다).
+    const schoolCounts = async (): Promise<Record<string, number>> => {
         const bySchool: Record<string, number> = {};
+        // [12/22] exam_materials 가 약 2.4만 행으로 늘어 1,000행씩 25번을 차례로 읽고 있었다(아래 주석의 「2번」은 1,565행이던 때 숫자).
+        //   DB 함수 site_school_counts(supabase/migrations/20261222_print-predict_site_school_counts.sql)가 있으면 한 번에 받는다.
+        //   함수가 아직 없거나(PGRST202·42883) 실패하면 아래 옛 방식으로 센다. 기준·순서는 같다.
+        try {
+            const { data, error } = await supabase.rpc('site_school_counts');
+            if (!error && Array.isArray(data) && data.length) {
+                for (const row of data as any[]) {
+                    const school = Array.isArray(row) ? row[0] : null, n = Array.isArray(row) ? Number(row[1]) : 0;
+                    if (school && n > 0 && !NOT_A_SCHOOL.has(school)) bySchool[school] = n;
+                }
+                return bySchool;
+            }
+        } catch { /* 옛 방식으로 */ }
+        // range 로 끝까지.
+        // [12/22] 세는 것은 '해설'·'개인DB' 뿐이라 그 둘만 읽는다(원본제보 약 4,500행은 받아서 버리고 있었다). 세는 결과는 같다.
         for (let from = 0; true; from += PAGE) {
             const { data, error } = await supabase
                 .from('exam_materials')
                 .select('school, content_type').order('id')
                 .neq('school', 'DELETED')
+                .in('content_type', ['해설', '개인DB'])
                 .range(from, from + PAGE - 1);
             if (error) throw error;
             const rows = data || [];
@@ -68,17 +80,33 @@ export async function getSiteStats(): Promise<SiteStats> {
             }
             if (rows.length < PAGE) break;
         }
+        return bySchool;
+    };
 
-        return {
-            questionCount: count ?? 0,
-            holdingCount: (count ?? 0) + (privateCount ?? 0),
-            recentCount: recent ?? 0,
-            schoolCount: Object.keys(bySchool).length,
-            topSchools: Object.entries(bySchool)
-                .sort((a, b) => b[1] - a[1])
-                .slice(0, 12)
-                .map(([s]) => s),
-        };
+    // [12/22] 세기 3개와 학교 세기를 동시에 — 서로 기다릴 이유가 없는데 차례로 하고 있었다
+    const [count, privateCount, recent, bySchool] = await Promise.all([
+        countOf(q => q.eq('work_status', 'sorted')),
+        countOf(q => q.eq('work_status', 'private')),
+        countOf(q => q.in('work_status', ['sorted', 'private']).gte('created_at', new Date(Date.now() - 7 * 864e5).toISOString())),
+        schoolCounts(),
+    ]);
+
+    return {
+        questionCount: count ?? 0,
+        holdingCount: (count ?? 0) + (privateCount ?? 0),
+        recentCount: recent ?? 0,
+        schoolCount: Object.keys(bySchool).length,
+        topSchools: Object.entries(bySchool)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 12)
+            .map(([s]) => s),
+    };
+}
+
+export async function getSiteStats(): Promise<SiteStats> {
+    const empty: SiteStats = { questionCount: 0, holdingCount: 0, schoolCount: 0, recentCount: 0, topSchools: [] };
+    try {
+        return await getSiteStatsOrThrow();
     } catch (e) {
         console.error('[getSiteStats]', e);
         return empty;

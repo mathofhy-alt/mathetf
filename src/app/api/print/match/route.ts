@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { randomUUID } from 'crypto';
 import { createClient } from '@/utils/supabase/server';
 import { createAdminClient } from '@/utils/supabase/server-admin';
 import { readCrop } from '@/lib/print-vision';
@@ -9,6 +10,9 @@ import { rankBySyllables, syllableQuery, SYLLABLE_MATCH } from '@/lib/print-syll
 import { rerankCandidates, rerankStem } from '@/lib/print-rerank';
 import { previewAccess } from '@/lib/predictAccess';
 import { recordBundleSelection, ownedBundleReceipt, BundleError } from '@/lib/planBundles';
+import { loadCardImages } from '@/lib/questions/cardImages';
+import { stripPrivate } from '@/lib/questions/privateDb';
+import { questionPreview } from '@/lib/bundlePolicy';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -39,12 +43,63 @@ async function stmtPool(admin: ReturnType<typeof createAdminClient>, units: stri
         const { data, error } = await within(admin.rpc('print_stmt_pool', { p_units: units }), 20000, '발문 풀');
         if (error) throw error;
         const rows = (Array.isArray(data) ? data : []) as [string, string, string?][];
-        if (stmtCache.size > 40) stmtCache.clear();
+        // [12/22] 만료된 풀을 먼저 내보낸다 — 전에는 읽을 때 시각만 비교해 만료된 풀이 메모리에 계속 남았고,
+        //   41개째에 통째로 비우면서 가장 비싼 전체 풀(다시 받으면 수 초)까지 같이 날렸다. 그래도 넘치면 오래된 것부터 내보낸다.
+        const now = Date.now();
+        stmtCache.forEach((v, k) => { if (now - v.at >= STMT_TTL) stmtCache.delete(k); });
+        while (stmtCache.size > 40) {
+            let oldKey = '', oldAt = Infinity;
+            stmtCache.forEach((v, k) => { if (v.at < oldAt) { oldAt = v.at; oldKey = k; } });
+            stmtCache.delete(oldKey);
+        }
         stmtCache.set(key, { at: Date.now(), rows });
         return rows;
     })().finally(() => stmtLoading.delete(key));
     stmtLoading.set(key, load);
     return load;
+}
+
+// [12/22] 영수증 「덧붙이기」 — DB 함수 append_print_receipt(supabase/migrations/20261222_print-predict_receipt_append.sql)가 있으면
+//   자른 문제마다 새 영수증 행을 만들지 않고, 첫 문제에서 만든 영수증 한 행에 문항 id 를 합친다(본인 것·kind='print' 일 때만, DB 가 검사).
+//   그러면 요청끼리 순서가 필요 없어 화면이 2~3개를 동시에 찾을 수 있다. 화면은 응답의 appendable 이 true 일 때만 동시에 돌린다.
+//   함수가 아직 없으면(PGRST202·42883) 예전 그대로 — 앞 영수증 문항 + 이번 문항으로 새 영수증을 만든다(화면은 하나씩).
+const missingFn = (e: any) => !!e && (e.code === 'PGRST202' || e.code === '42883');
+const appendState: { ok: boolean; missAt: number } = (globalThis as any).__printAppend || { ok: false, missAt: 0 };
+(globalThis as any).__printAppend = appendState;
+/** 첫 문제(앞 영수증 없음)에서 함수가 있는지만 알아본다 — 아무 행도 없는 id 로 불러 false 가 오면 있는 것. 없다는 답은 1분만 기억한다. */
+async function appendReady(admin: ReturnType<typeof createAdminClient>, userId: string): Promise<boolean> {
+    if (appendState.ok) return true;
+    if (Date.now() - appendState.missAt < 60_000) return false;
+    try {
+        const { error } = await within(admin.rpc('append_print_receipt', { p_id: randomUUID(), p_user: userId, p_ids: [] }), 3000, '덧붙이기 확인');
+        if (!error) { appendState.ok = true; return true; }
+        if (missingFn(error)) appendState.missAt = Date.now();
+        return false;
+    } catch { return false; }
+}
+
+/**
+ * [12/22] 찾은 후보의 미리보기 본문·그림을 찾기 응답에 같이 싣는다.
+ *   전에는 화면이 응답을 받은 뒤 /api/predict/content 와 /api/questions/images 를 한 번씩 더 불렀고, 그때마다 로그인·이용권 확인을 처음부터 다시 했다.
+ *   규칙은 두 라우트와 같다: 공개·회원 전용 문항만(stripPrivate), 본문은 해설을 뺀 미리보기(questionPreview), 그림은 미리보기 규칙(loadCardImages preview — 문제 그림만).
+ *   권한은 이 요청 맨 앞의 previewAccess(user, 'print') 가 이미 확인했다(두 라우트가 새 영수증에 대해 하는 판정과 같은 조건).
+ *   실패하면 null — 화면이 예전처럼 두 라우트로 받는다.
+ */
+async function previewCards(admin: ReturnType<typeof createAdminClient>, ids: string[], ms: number): Promise<{ content: Record<string, string>; images: Record<string, any[]> } | null> {
+    if (!ids.length) return { content: {}, images: {} };
+    try {
+        const [{ data, error }, images] = await Promise.all([
+            within(admin.from('questions').select('id, content_xml, work_status, source_db_id').in('id', ids).in('work_status', ['sorted', 'private']), ms, '카드 본문'),
+            within(loadCardImages(admin, ids, { withSolutions: false, preview: true }), ms, '카드 그림'),
+        ]);
+        if (error) throw error;
+        const content: Record<string, string> = {};
+        for (const r of await stripPrivate((data || []) as any[])) content[r.id] = questionPreview(r.content_xml || '');
+        return { content, images };
+    } catch (e) {
+        console.error('[print/match] 카드 본문·그림 싣기 실패(무시):', String((e as any)?.message || e).slice(0, 120));
+        return null;
+    }
 }
 
 // 단원 → 과목 역인덱스. 크롭에서 읽은 단원으로 과목을 되짚어 쿼리 텍스트에 넣는다.
@@ -91,6 +146,9 @@ export async function POST(req: NextRequest) {
         const comma = image.indexOf(',');
         if (image.startsWith('data:') && comma >= 0) image = image.slice(comma + 1);
 
+        // [12/22] 첫 문제면 「덧붙이기」 함수가 있는지 사진 읽기와 동시에 알아본다(기다림 없음). 결과는 응답의 appendable 로 화면에 알린다
+        const probe: Promise<boolean> = previous ? Promise.resolve(false) : appendReady(createAdminClient(), user.id);
+
         // 1) Gemini 로 크롭 읽기
         const reading = await readCrop(image, mimeType);
         if (!reading.text) return NextResponse.json({ error: '문제를 읽지 못했어요. 문제 하나만 들어가게 다시 잘라 주세요.' }, { status: 422 });
@@ -127,6 +185,26 @@ export async function POST(req: NextRequest) {
         //   숫자만 바꾼 같은 틀 기출을 그다음에 준다. 유사문제 검색과 동시에 돌리고, 실패해도 유사문제는 그대로 간다.
         //   ⚠ 처음엔 임베딩 가까운 40개만 대조했는데 원본이 그 안에 못 들어와 10개 중 3개만 찾았다(실측) →
         //     단원 전체 발문(question_statement)을 글자로 먼저 거르고, 상위 10개만 해설 뺀 발문으로 숫자까지 대조한다.
+        // [12/8 대표] DB 에 없는 문제용 「발문 임베딩」 후보 — 받아쓴 원문을 DB 발문 임베딩(embedding_statement)과 같은 얼개로 감싸 찾는다.
+        //   요약 임베딩(위 match_predict)과 동시에 돌리고, 원본을 못 찾았을 때만 쓴다. 실패해도 나머지는 그대로 간다.
+        const runStmt = (): Promise<any[]> => (async () => {
+            if (!reading.verbatim) return [];
+            const tagNames = reading.tags.length ? reading.tags : reading.concepts;
+            const subj = reading.unit ? UNIT_TO_SUBJECT[reading.unit] : '';
+            const text = `${tagNames.length ? `[핵심개념태그: ${tagNames.join(', ')}]\n` : ''}[과목: ${subj || '수학'}] ${reading.verbatim.replace(/\s+/g, ' ')}`;
+            const { embedding: sv } = await within(generateEmbedding(text.slice(0, 8000)), 8000, '발문 임베딩');
+            const { data: rows, error } = await within(admin.rpc('match_questions_statement', {
+                query_embedding: '[' + sv.join(',') + ']', match_threshold: 0, match_count: 20, filter_exclude_id: null, target_unit: null,
+            }), 10000, '발문 검색');
+            if (error) throw error;
+            return (rows || []) as any[];
+        })().catch((e) => { console.error('[print/match] 발문 검색 실패(무시):', String(e).slice(0, 120)); return [] as any[]; });
+
+        // [12/22] 발문 임베딩(유료 1회)+발문 검색은 「원본을 못 찾았을 때」만 쓰는데 찾은 문제에도 매번 돌렸다 → 필요해질 때 시작한다(한 번만).
+        //   시작하는 때: ① 읽은 단원에서 원본·같은 틀이 하나도 안 나온 즉시 ② 원본 찾기가 1.5초 안에 「찾음」으로 끝나지 않았을 때 ③ 원본 찾기 실패 ④ 아래 못 찾은 갈래에 들어설 때.
+        //   건너뛰는 것은 원본 찾기가 1.5초 안에 「찾음」으로 끝난 경우뿐이다(그 경우 결과를 쓰지 않는다). 못 찾은 갈래는 ①로 거의 같은 때 시작한다.
+        let stmtTask: Promise<any[]> | null = null;
+        const startStmt = () => stmtTask || (stmtTask = runStmt());
         const origTask = (async (): Promise<{ originals: OriginalHit[]; origRows: any[]; looseIds?: string[]; failed?: boolean }> => {
             try {
                 if (!reading.verbatim) return { originals: [], origRows: [] };
@@ -155,6 +233,7 @@ export async function POST(req: NextRequest) {
                     return { originals, origRows: rows.map(({ content_xml, ...r }) => r), looseIds: hits.filter((h) => !trusted(h) && !known.has(h.id) && live.has(h.id)).map((h) => h.id) };
                 };
                 const first = await tryUnits(units);
+                if (!first.originals.length) startStmt();   // [12/22] ① 못 찾을 가능성이 높다 — 전체 풀로 넓히는 동안 같이 돌린다
                 // 정확한 원본을 찾을 때까지 넓힌다 — 잘못 읽은 단원에서 '같은 틀'만 잡고 멈추면 진짜 원본을 놓친다(11/5 실제 스캔 배재고 1번)
                 if (first.originals.some((o) => o.kind === 'original') || !reading.unit) return first;
                 // 크롭 단원을 잘못 읽으면(실측 10개 중 2개: 여러가지부등식→이차함수, 지수함수→로그) 원본을 못 찾는다 → DB 전체.
@@ -163,24 +242,14 @@ export async function POST(req: NextRequest) {
                 return second.originals.some((o) => o.kind === 'original') || !first.originals.length ? second : first;
             } catch (e) {
                 console.error('[print/match] 원본 찾기 실패(무시):', String(e).slice(0, 120));
+                startStmt();   // [12/22] ③
                 return { originals: [], origRows: [], failed: true };
             }
         })();
-
-        // [12/8 대표] DB 에 없는 문제용 「발문 임베딩」 후보 — 받아쓴 원문을 DB 발문 임베딩(embedding_statement)과 같은 얼개로 감싸 찾는다.
-        //   요약 임베딩(위 match_predict)과 동시에 돌리고, 원본을 못 찾았을 때만 쓴다. 실패해도 나머지는 그대로 간다.
-        const stmtTask: Promise<any[]> = (async () => {
-            if (!reading.verbatim) return [];
-            const tagNames = reading.tags.length ? reading.tags : reading.concepts;
-            const subj = reading.unit ? UNIT_TO_SUBJECT[reading.unit] : '';
-            const text = `${tagNames.length ? `[핵심개념태그: ${tagNames.join(', ')}]\n` : ''}[과목: ${subj || '수학'}] ${reading.verbatim.replace(/\s+/g, ' ')}`;
-            const { embedding: sv } = await within(generateEmbedding(text.slice(0, 8000)), 8000, '발문 임베딩');
-            const { data: rows, error } = await within(admin.rpc('match_questions_statement', {
-                query_embedding: '[' + sv.join(',') + ']', match_threshold: 0, match_count: 20, filter_exclude_id: null, target_unit: null,
-            }), 10000, '발문 검색');
-            if (error) throw error;
-            return (rows || []) as any[];
-        })().catch((e) => { console.error('[print/match] 발문 검색 실패(무시):', String(e).slice(0, 120)); return [] as any[]; });
+        // [12/22] ② 원본 찾기가 오래 걸리면(식은 풀·전체 풀) 예전처럼 미리 돌려 둔다
+        let origFound = false;
+        origTask.then((r) => { origFound = r.originals.length > 0; }, () => { });
+        const stmtTimer = setTimeout(() => { if (!origFound) startStmt(); }, 1500);
 
         let searchFailed = false as boolean;
         // 150개 — 같은 유형 태그가 붙은 후보를 이 안에서 거른다(아래 「세 갈래 후보」). 같은 단원·난이도대를 정확히 줄 세우는 함수라 개수만 늘어난다
@@ -208,6 +277,7 @@ export async function POST(req: NextRequest) {
         // 원본·같은 틀을 맨 앞에(출처 편중 제한 밖) → 그 뒤에 유사문제 want 개(출처 편중 방지)
         const { originals, origRows, looseIds = [], failed: origFailed } = await within(origTask, Math.max(8000, 50000 - (Date.now() - startedAt)), '원본 찾기')
             .catch(() => ({ originals: [] as OriginalHit[], origRows: [] as any[], looseIds: [] as string[], failed: true }));
+        clearTimeout(stmtTimer);
         const byId = new Map(origRows.map((r: any) => [r.id, r]));
         const picked: any[] = originals.filter((o) => byId.has(o.id)).map((o) => ({ ...byId.get(o.id), match: o.kind }));
         const pinned = new Set(picked.map((q) => q.id));
@@ -234,7 +304,7 @@ export async function POST(req: NextRequest) {
         let pooled = false;
         if (!picked.length) {
             try {
-                const st = await stmtTask;
+                const st = await startStmt();   // [12/22] ④ 아직 안 돌렸으면 여기서
                 const stTop = [...st.filter((q) => units.includes(q.unit)), ...st.filter((q) => !units.includes(q.unit))];
                 let seed: string[] = [];
                 if (stTop[0]) {
@@ -288,9 +358,35 @@ export async function POST(req: NextRequest) {
 
         if (searchFailed && !picked.length) throw new Error('찾기 실패: DB 응답 없음');
 
-        const receiptId = await recordBundleSelection(user, 'print', [...(previous?.question_ids || []), ...picked.map(q => q.id)]);
+        // [12/22] 영수증 저장과 카드 본문·그림 읽기를 동시에. 시간이 얼마 안 남았으면(운영 제한 60초) 싣지 않는다 — 화면이 예전처럼 따로 받는다
+        const pickedIds: string[] = picked.map((q) => q.id);
+        const left = 55000 - (Date.now() - startedAt);
+        const cardsTask = left > 2500 ? previewCards(admin, pickedIds, Math.min(6000, left - 1500)) : Promise.resolve(null);
+        // [12/22] 앞 영수증이 있고 「덧붙이기」 함수가 있으면 그 영수증에 합친다(영수증 id 그대로). 없으면 예전처럼 새 영수증.
+        let receiptId = '';
+        let appendable = false;
+        if (previous) {
+            const { data: done, error: appendError } = await within(admin.rpc('append_print_receipt', { p_id: body.receiptId, p_user: user.id, p_ids: pickedIds }), 8000, '영수증 덧붙이기')
+                .catch((e) => ({ data: null, error: e }));
+            if (!appendError && done === true) { receiptId = body.receiptId; appendable = true; appendState.ok = true; }
+            else if (!appendError && done === false) throw new BundleError('본인의 발급 영수증을 찾을 수 없어요.', 403);
+            else if (!missingFn(appendError)) throw new BundleError('문항 출처를 저장하지 못했어요. 다시 시도해 주세요.', 503);
+            else { appendState.ok = false; appendState.missAt = Date.now(); }
+        }
+        if (!receiptId) {
+            receiptId = await recordBundleSelection(user, 'print', [...(previous?.question_ids || []), ...pickedIds]);
+            appendable = previous ? false : await probe;
+        }
+        let cards = await cardsTask;
+        // [12/22] 본문·그림을 한 응답에 합치면 버셀 응답 한도(4.5MB)를 넘을 수 있다(캡쳐 없는 문항은 한글 원본 그림이 통째로 실린다)
+        //   → 3MB 를 넘으면 싣지 않는다. 화면이 예전처럼 두 라우트로 따로 받는다(후보는 그대로 뜬다).
+        if (cards && JSON.stringify(cards).length > 3_000_000) cards = null;
         return NextResponse.json({
             receiptId,
+            // [12/22] true = 이 영수증에 다음 문제를 덧붙일 수 있다 → 화면이 남은 문제를 동시에 찾아도 된다
+            appendable,
+            // [12/22] 후보 미리보기 본문·그림(못 실었으면 없음 → 화면이 /api/predict/content·/api/questions/images 로 받는다)
+            ...(cards ? { content: cards.content, images: cards.images } : {}),
             reading: { unit: reading.unit, concepts: reading.concepts, difficulty: reading.difficulty },
             // 다시 고른 순서를 화면이 그대로 쓰도록 유사도 값을 뺀다(화면 기본 정렬이 유사도 순 — 값이 없으면 받은 순서 그대로)
             candidates: pooled ? picked.map(({ similarity, ...q }: any) => q) : picked,

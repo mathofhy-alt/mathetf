@@ -4,7 +4,7 @@ import { createClient } from '@/utils/supabase/server';
 import PrintTransformClient from './PrintTransformClient';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { getSiteStats } from '@/lib/stats';
+import { getSiteStatsCached } from '@/lib/statsCached';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,7 +34,9 @@ export default async function PrintTransformPage() {
     // [2026-09-12] 비로그인 화면이 '회원가입 후 이용할 수 있어요' 한 줄뿐이라
     //   서버가 보내는 본문이 874자였다(/teacher 2,029 · /predict 1,061).
     //   크롤러와 처음 온 사람이 이 기능이 뭔지 알 수 없다. /teacher 와 같은 방식으로 채운다.
-    const { questionCount, schoolCount } = await getSiteStats();
+    // [12/22] 통계는 비로그인 안내 구역에서만 쓴다 — 회원에게는 세지 않고(전에는 방문마다 조회 약 28개가 끝나야 첫 화면이 나갔다),
+    //   비로그인(검색 로봇 포함)에게는 1시간 기억본을 준다. 숫자가 최대 1시간 늦게 바뀐다.
+    const { questionCount, schoolCount } = isLoggedIn ? { questionCount: 0, schoolCount: 0 } : await getSiteStatsCached();
 
     return (
         <div className="rd rd-x rd-tl">

@@ -1,8 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { ChevronDown, ChevronRight, Check } from 'lucide-react';
-import { createClient } from '@/utils/supabase/client';
 import { CONCEPT_MAP } from '@/lib/concept-map';
 import { SUBJECT_UNITS, CURRICULA } from '@/lib/curriculum';
 
@@ -33,6 +32,7 @@ const UNIT_PRESETS: Record<string, string[]> = SUBJECT_UNITS;
 interface UnitNode {
     name: string;
     concepts: string[];
+    allConcepts?: string[];  // [12/22] 고른 자료에 실제로 있는 개념 전부(거르기 전). 가려진 태그라도 골라 둔 것은 계속 보여 주려고 둔다
     isExpanded: boolean;
     offCurriculum?: boolean; // 현행 교육과정에서 삭제된 단원 (구 회차에만 존재)
 }
@@ -63,11 +63,25 @@ const buildDefaultTree = (): TreeNode[] => {
     }).filter(node => node.unitNodes.length > 0);
 };
 
-export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, onFilterChange, initialFilters }: FilterSidebarProps) {
+// [12/22] 단원 트리 기억을 컴포넌트 밖에 둔다 — 조건판은 진입·복원·최근 시험지 불러오기·모의 회차 해제 때 key 로 다시 마운트되는데,
+//   그때마다 기억이 사라져 같은 자료 조합의 단원 목록을 다시 받았다. 탭을 오래 열어 둬도 옛 트리가 남지 않게 10분(서버 기억과 같은 시간)·30칸까지만.
+const TREE_TTL_MS = 10 * 60_000;
+const treeCache = new Map<string, { at: number; tree: TreeNode[] }>();
+const cachedTree = (key: string): TreeNode[] | null => {
+    const hit = treeCache.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.at > TREE_TTL_MS) { treeCache.delete(key); return null; }
+    return hit.tree;
+};
+const rememberTree = (key: string, tree: TreeNode[]) => {
+    treeCache.set(key, { at: Date.now(), tree });
+    if (treeCache.size > 30) treeCache.delete(treeCache.keys().next().value as string);
+};
+const bareTag = (c: string) => c.replace(/^#/, '');
+
+export default function FilterSidebar({ selectedDbIds, purchasedDbs, onFilterChange, initialFilters }: FilterSidebarProps) {
     const [treeData, setTreeData] = useState<TreeNode[]>(() => buildDefaultTree());
     const [loadingUnits, setLoadingUnits] = useState(false);
-    // 캐시 맵: 같은 DB 조합은 두 번째부터 즉시 반환 (DB 조회 0회)
-    const treeCache = useRef<Record<string, TreeNode[]>>({});
 
     // Filter States
     const [selectedSubjects,setSelectedSubjects]=useState<string[]>(initialFilters?.subjects||[]);
@@ -86,13 +100,32 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
     const [curriculum, setCurriculum] = useState<string>(initialFilters?.curriculum || '2022');
     const curSubjects = (CURRICULA.find(c => c.id === curriculum)?.subjects || []) as readonly string[];
 
-    const supabase = createClient();
+    // [12/22] 트리가 바뀌면 골라 둔 개념 태그를 새 트리에 맞춘다.
+    //   기본 트리의 태그는 '곱셈공식', 자료를 고른 트리(DB 값)의 태그는 '#곱셈공식' 꼴이라, 기본 트리에서 고른 태그는 자료를 고르면 체크가 풀려 보이는데
+    //   검색 조건으로는 계속 나갔다(화면에서 풀 방법이 없었다). 같은 태그는 새 트리의 꼴로 바꿔 체크가 이어지게 하고,
+    //   트리에 없는 태그는 빼지 않고 그대로 둔다(전과 같다 — 자동으로 빼면 자료를 바꿨다 되돌릴 때 고른 태그가 사라지고 결과가 0건에서 전부로 바뀐다). 검색에 나가는 값('#태그')은 같은 태그면 달라지지 않는다.
+    const alignConcepts = (tree: TreeNode[]) => setSelectedConcepts(prev => {
+        if (prev.length === 0) return prev;
+        const inTree = new Map<string, string>();
+        for (const n of tree) for (const u of n.unitNodes) for (const c of (u.allConcepts || u.concepts)) if (!inTree.has(bareTag(c))) inTree.set(bareTag(c), c);
+        const next: string[] = [];
+        for (const c of prev) {
+            const v = inTree.get(bareTag(c)) ?? c;
+            if (!next.includes(v)) next.push(v);
+        }
+        return next.length === prev.length && next.every((c, i) => c === prev[i]) ? prev : next;
+    });
+
+    // [12/22] 의존값으로 쓰는 id 묶음 글자는 목록이 바뀔 때만 만든다(전에는 렌더마다 join)
+    const dbIdsKey = useMemo(() => selectedDbIds?.join(','), [selectedDbIds]);
 
     // Fetch Tree Data - DB 선택 시에만 필터링, 미선택 시 CONCEPT_MAP 기본 트리 사용
     useEffect(() => {
         // DB 미선택 → 즉시 기본 트리로 복원 (로딩 없음)
         if (!selectedDbIds || selectedDbIds.length === 0) {
-            setTreeData(buildDefaultTree());
+            const tree = buildDefaultTree();
+            setTreeData(tree);
+            alignConcepts(tree);
             setLoadingUnits(false);
             return;
         }
@@ -103,18 +136,18 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
         const fetchTree = async () => {
             // DB목록(purchasedDbs) 로드 전이면 대기 — 빈 트리 캐시 오염 방지 (로드되면 deps로 재호출)
             if (!purchasedDbs || purchasedDbs.length === 0) return;
-            // 캐시 키: 선택된 DB ID 조합 (안정적 문자열) + 교과외 포함 여부(트리 내용이 달라짐)
-            const cacheKey = [...selectedDbIds].sort().join(',') + (includeOffCurriculum ? '|off' : '');
-
-            // 쮨시 히트 → DB 조회 없이 즉시 반환
-            if (treeCache.current[cacheKey]) {
-                setTreeData(treeCache.current[cacheKey]);
+            // 캐시 히트 → DB 조회 없이 즉시 반환
+            const hit = cachedTree(cacheKey);
+            if (hit) {
+                setTreeData(hit);
+                alignConcepts(hit);
                 setLoadingUnits(false);
                 return;
             }
 
             setLoadingUnits(true);
             let facetFailed = false;
+            let gotRows = false;
 
             const skeleton: Record<string, Record<string, Set<string>>> = {};
             const unitTotal: Record<string, Record<string, number>> = {};        // 단원별 문항수
@@ -134,70 +167,39 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
 
                 if (selectedDbs.length > 0) {
                     // 필터 옵션(과목/단원/개념)은 서버(/api/questions/facets)에서 조회. (아래 fetch)
-                    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-                    const _unusedOrConditions = selectedDbs.map(db => {
-                        let gradeVal = db.grade;
-                        if (['1', '2', '3'].includes(String(db.grade))) {
-                            gradeVal = `고${db.grade}`;
-                        } else if (typeof db.grade === 'string' && !db.grade.startsWith('고') && !isNaN(Number(db.grade))) {
-                            gradeVal = `고${db.grade}`;
-                        }
-
-                        const titleYear = db.title?.match(/20\d{2}/)?.[0];
-                        let yearVal = titleYear ? titleYear : (db.exam_year || db.year);
-
-                        let parts = [`school.eq.${db.school}`];
-                        if (gradeVal) parts.push(`grade.eq.${gradeVal}`);
-                        if (yearVal) parts.push(`year.eq.${yearVal}`);
-
-                        if (db.semester && db.exam_type) {
-                            const semNum = String(db.semester).replace('학기', '');
-                            const typeShort = db.exam_type.includes('중간') ? '중간' : (db.exam_type.includes('기말') ? '기말' : '');
-                            if (typeShort) {
-                                parts.push(`semester.eq.${semNum}학기${typeShort}`);
-                            }
-                        } else if (db.semester) {
-                            const semNum = String(db.semester).replace('학기', '');
-                            parts.push(`semester.ilike.${semNum}학기%`);
-                        }
-
-                        if (db.subject && db.subject !== '전과정') {
-                            // lib/questions/dbFilter.ts 의 MOCK_SELECT_SUBJECTS 와 동기 유지 필수
-                            const MOCK_SELECT_SUBJECTS = ['기하', '기하와벡터', '미적분II', '미적분', '확률과통계', '확률과 통계'];
-                            const isMockSelect = (db.exam_type === '모의고사' || db.exam_type === '수능' || db.exam_type === '입학시험')
-                                && MOCK_SELECT_SUBJECTS.includes(db.subject);
-                            if (isMockSelect) {
-                                parts.push(`subject.in.("\ub300\uc218","\ubbf8\uc801\ubd84I","${db.subject}")`);
-                            } else {
-                                parts.push(`subject.eq.${db.subject}`);
-                            }
-                        }
-
-                        return `and(${parts.join(',')})` ;
-                    });
-
+                    // [12/22] 여기서 고른 자료마다 조건 글자를 만들던 옛 코드(_unusedOrConditions)는 아무 데도 쓰이지 않아 지웠다. 범위 규칙은 서버(lib/questions/scope.ts)에만 있다.
+                    // [12/22] 쓸 수 있는 자료를 전부 골랐으면 id 약 7천 개(278KB)를 올리지 않고 whole 표시만 보낸다(검색과 같은 방식 — 서버가 같은 목록으로 채운다)
+                    const whole = selectedDbs.length === purchasedDbs.length;
                     const facetRes = await fetch('/api/questions/facets', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' }, signal: ac.signal,
-                        body: JSON.stringify({ selectedDbs: selectedDbs.map((db: any) => typeof db === 'string' ? db : db.id), purchasedDbsCount: purchasedDbs?.length || 0, includeOffCurriculum, mockSlug:initialFilters?.mockSlug }),  // id 만 — 서버가 자료 목록에서 찾는다
+                        body: JSON.stringify({ selectedDbs: whole ? [] : selectedDbs.map((db: any) => typeof db === 'string' ? db : db.id), whole, purchasedDbsCount: purchasedDbs?.length || 0, includeOffCurriculum, mockSlug:initialFilters?.mockSlug }),  // id 만 — 서버가 자료 목록에서 찾는다
                     });
                     const facetJson = await facetRes.json().catch(() => ({ data: [] }));
                     if (!alive) return;
                     if (!facetRes.ok) facetFailed = true;   // 실패한 응답으로 만든 트리는 기억하지 않는다(다음에 다시 받는다)
                     const data = facetJson?.data;
+                    gotRows = Array.isArray(data) && data.length > 0;
+                    // 전체(whole)로 물었는데 한 줄도 안 왔으면 정상 응답이 아니다(배포가 바뀌는 순간의 옛 서버는 whole 을 몰라 빈 목록을 준다) → 기억하지 않는다
+                    if (whole && !gotRows) facetFailed = true;
                     if (data) {
                         data.forEach((q: any) => {
                             if (q.subject && q.unit) {
                                 if (!skeleton[q.subject]) { skeleton[q.subject] = {}; unitTotal[q.subject] = {}; conceptCount[q.subject] = {}; unitOff[q.subject] = {}; }
                                 if (!skeleton[q.subject][q.unit]) { skeleton[q.subject][q.unit] = new Set<string>(); unitTotal[q.subject][q.unit] = 0; conceptCount[q.subject][q.unit] = {}; }
-                                unitTotal[q.subject][q.unit] += 1;
+                                // [12/22] 서버는 10/1 부터 문항별 줄이 아니라 (과목·단원·교과외)마다 한 줄 + 개념 이름 배열을 준다. 그런데 여기서는 줄 수를 문항 수로 세어
+                                //   모든 개념이 1회가 되고, 아래 「5% 이상(최소 2회)」 규칙이 늘 헛돌아 가나다순 앞 8개만 보였다.
+                                //   새 서버 함수(_v2)가 주는 total(단원 문항 수)·concept_counts(개념별 문항 수)가 있으면 그 숫자로 센다.
+                                //   없으면(SQL 적용 전) 지금까지와 똑같이 센다 — 줄당 1.
+                                const counts = typeof q.total === 'number' && q.concept_counts && typeof q.concept_counts === 'object' ? q.concept_counts as Record<string, unknown> : null;
+                                unitTotal[q.subject][q.unit] += counts ? q.total : 1;
                                 if (q.is_off_curriculum) unitOff[q.subject][q.unit] = true;
                                 // 개념태그는 DB 실제 key_concepts 기준 + 등장횟수 집계 (빈도 필터로 교차개념 제거)
                                 if (Array.isArray(q.key_concepts)) {
                                     q.key_concepts.forEach((tag: string) => {
                                         if (tag) {
                                             skeleton[q.subject][q.unit].add(tag);
-                                            conceptCount[q.subject][q.unit][tag] = (conceptCount[q.subject][q.unit][tag] || 0) + 1;
+                                            conceptCount[q.subject][q.unit][tag] = (conceptCount[q.subject][q.unit][tag] || 0) + (counts ? Number(counts[tag]) || 1 : 1);
                                         }
                                     });
                                 }
@@ -231,7 +233,7 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
                     let concepts = entries.filter(([, n]) => n >= threshold).map(([c]) => c);
                     // 임계 넘는 게 없으면(소수 문항 단원) 빈도 상위 일부라도 노출
                     if (concepts.length === 0 && entries.length > 0) concepts = entries.slice(0, 8).map(([c]) => c);
-                    return { name: uName, concepts, isExpanded: false, offCurriculum: unitOff[sub]?.[uName] || false };
+                    return { name: uName, concepts, allConcepts: Array.from(unitMap[uName] || []), isExpanded: false, offCurriculum: unitOff[sub]?.[uName] || false };
                 });
 
                 return {
@@ -241,20 +243,24 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
                 };
             }).filter(node => node.unitNodes.length > 0);
 
-            // 쮨시 저장 → 다음번 같은 DB 조합 선택 시 즉시 반환
+            // 캐시 저장 → 다음번 같은 DB 조합 선택 시 즉시 반환
             if (!alive) return;
-            if (!facetFailed) treeCache.current[cacheKey] = newTree;
+            if (!facetFailed) rememberTree(cacheKey, newTree);
             setTreeData(newTree);
+            // 제대로 받은 트리일 때만 골라 둔 태그의 꼴을 맞춘다
+            if (!facetFailed && gotRows) alignConcepts(newTree);
             setLoadingUnits(false);
         };
 
-        const cached = !!treeCache.current[[...selectedDbIds].sort().join(',') + (includeOffCurriculum ? '|off' : '')];
+        // 캐시 키: 선택된 DB ID 조합 (안정적 문자열) + 교과외 포함 여부(트리 내용이 달라짐) + 모의 회차 제한(기억이 마운트를 넘어 남으므로 열쇠에 넣는다)
+        const cacheKey = [...selectedDbIds].sort().join(',') + (includeOffCurriculum ? '|off' : '') + (initialFilters?.mockSlug ? `|mock:${initialFilters.mockSlug}` : '');
+        const cached = !!cachedTree(cacheKey);
         if (!cached && purchasedDbs && purchasedDbs.length > 0) setLoadingUnits(true);   // 0.3초 기다리는 동안 옛 트리를 새것처럼 보이지 않게
         const timer = setTimeout(() => { fetchTree().catch(() => { if (alive) setLoadingUnits(false); }); }, cached ? 0 : 300);
         return () => { alive = false; clearTimeout(timer); ac.abort(); };
         // purchasedDbs?.length 도 의존: DB목록이 늦게 로드돼도 facets 재호출(경쟁조건 수정)
         // includeOffCurriculum 도 의존: 켜고 끌 때 단원 트리가 즉시 바뀌어야 함
-    }, [selectedDbIds?.join(','), purchasedDbs?.length, includeOffCurriculum]);
+    }, [dbIdsKey, purchasedDbs?.length, includeOffCurriculum]);
 
 
     // Emit changes
@@ -435,8 +441,9 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
                                         <div className="pl-4 space-y-1 border-l border-slate-100 ml-2 mt-1">
                                             {node.unitNodes.map(uNode => {
                                                 const isUnitSelected = isUnitOn(node.subject, uNode.name);
-                                                const allConceptsSelected = uNode.concepts.length > 0 && uNode.concepts.every(c => selectedConcepts.includes(c));
-                                                const someConceptsSelected = uNode.concepts.some(c => selectedConcepts.includes(c));
+                                                // [12/22] 거르기에 가려진 태그라도 골라 둔 것이면 같이 보여 준다 — 안 보이는 태그가 검색 조건에 남아 있으면 풀 방법이 없다
+                                                const hiddenPicked = (uNode.allConcepts || []).filter(c => selectedConcepts.includes(c) && !uNode.concepts.includes(c));
+                                                const shownConcepts = hiddenPicked.length ? [...uNode.concepts, ...hiddenPicked] : uNode.concepts;
 
                                                 return (
                                                     <div key={uNode.name} className="space-y-1">
@@ -467,7 +474,7 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
                                                                     )}
                                                                 </button>
                                                             </div>
-                                                            {uNode.concepts.length > 0 && (
+                                                            {shownConcepts.length > 0 && (
                                                                 <button
                                                                     onClick={() => {
                                                                         setTreeData(prev => prev.map(n => n.subject === node.subject ? {
@@ -483,9 +490,9 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
                                                         </div>
 
                                                         {/* Level 3: Tags List */}
-                                                        {uNode.isExpanded && uNode.concepts.length > 0 && (
+                                                        {uNode.isExpanded && shownConcepts.length > 0 && (
                                                             <div className="pl-5 space-y-1 border-l border-slate-50 ml-1.5 mb-2">
-                                                                {uNode.concepts.map(concept => (
+                                                                {shownConcepts.map(concept => (
                                                                     <label key={concept} className="flex items-center gap-2 cursor-pointer group py-0.5">
                                                                         <div className={`w-3 h-3 border rounded flex items-center justify-center transition-colors ${selectedConcepts.includes(concept) ? 'bg-[#3AADA9] border-[#3AADA9]' : 'border-slate-200 group-hover:border-[#6CC3BF]'}`}>
                                                                             {selectedConcepts.includes(concept) && <Check size={8} className="text-white" />}

@@ -62,6 +62,14 @@ export default function SourceCatalog({ items, selectedIds, onItemSelect, onGrou
     const isSchool = category === 'school';
     const isNational = category === 'national';
     const uniq = (list: UserItem[], f: (d: any) => any) => Array.from(new Set(list.map(i => f(i.details || {})).filter(v => v !== undefined && v !== null && v !== '')));
+    // [12/22] 거르기 칸의 선택지(학년·연도·월·과목)는 탭이 바뀔 때만 다시 뽑는다 — 그릴 때마다 탭 목록(내신 6천여 개)을 8번쯤 훑었다(창이 닫혀 있어도 부모가 다시 그리면 같이 돈다)
+    const facets = useMemo(() => ({
+        grade: uniq(pool, d => d.grade).sort((a, b) => a - b),
+        year: uniq(pool, d => d.exam_year).sort((a, b) => b - a),
+        month: uniq(pool, d => d.semester).sort((a, b) => a - b),
+        subject: uniq(pool, d => d.subject).sort((a, b) => String(a).localeCompare(String(b), 'ko')),
+    }), // eslint-disable-next-line react-hooks/exhaustive-deps
+        [pool]);
 
     // 지역·구군을 뺀 나머지 조건(학년·연도·시험·월·과목·검색어)
     const matchesRest = (item: UserItem, words: string[]) => {
@@ -195,6 +203,9 @@ export default function SourceCatalog({ items, selectedIds, onItemSelect, onGrou
         if (id === 'national') return yearSpan(list);
         return `${list.length}묶음`;
     };
+    // [12/22] 탭 아래 요약(학교 수·연도 범위)도 자료 목록이 바뀔 때만 계산한다
+    const tabSubs = useMemo(() => Object.fromEntries(sourceCategories.map(c => [c.id, tabSub(c.id)])) as Record<SourceCategory, string>, // eslint-disable-next-line react-hooks/exhaustive-deps
+        [byCat]);
     const gridMode = category === 'national' || category === 'special';
     // 고른 자료: 회차 칩을 늘어놓지 않고 분류별 한 줄로 — 칩 580개가 가로로 밀려 무엇을 골랐는지 안 보였다(사용자 캡처 10/11)
     const chosenByCat = sourceCategories.map(c => ({ c, n: chosen.filter(i => sourceCategory(i.details || {}) === c.id) })).filter(x => x.n.length);
@@ -206,7 +217,7 @@ export default function SourceCatalog({ items, selectedIds, onItemSelect, onGrou
         <div className="rd-seg rd-cat-tabs" role="group" aria-label="자료 종류">
             {tabs.map(c => <button key={c.id} type="button" aria-pressed={category === c.id}
                 onClick={() => { setCategory(c.id); resetAll(); setPendingQuery(''); }}>
-                {TAB_LABEL[c.id] || c.label}<small>{tabSub(c.id)}</small>
+                {TAB_LABEL[c.id] || c.label}<small>{tabSubs[c.id]}</small>
             </button>)}
         </div>
 
@@ -217,20 +228,20 @@ export default function SourceCatalog({ items, selectedIds, onItemSelect, onGrou
         </div>}
 
         {!gridMode && <div className="rd-cat-filters" role="group" aria-label="거르기">
-            {uniq(pool, d => d.grade).length > 1 && <select aria-label="학년" value={grade} onChange={e => setGrade(e.target.value)}>
-                <option value="">모든 학년</option>{uniq(pool, d => d.grade).sort((a, b) => a - b).map(g => <option key={g} value={String(g)}>{isSchool ? `${g}학년` : `고${g}`}</option>)}
+            {facets.grade.length > 1 && <select aria-label="학년" value={grade} onChange={e => setGrade(e.target.value)}>
+                <option value="">모든 학년</option>{facets.grade.map(g => <option key={g} value={String(g)}>{isSchool ? `${g}학년` : `고${g}`}</option>)}
             </select>}
-            {uniq(pool, d => d.exam_year).length > 0 && <select aria-label="연도" value={year} onChange={e => setYear(e.target.value)}>
-                <option value="">모든 연도</option>{uniq(pool, d => d.exam_year).sort((a, b) => b - a).map(y => <option key={y} value={String(y)}>{y}년</option>)}
+            {facets.year.length > 0 && <select aria-label="연도" value={year} onChange={e => setYear(e.target.value)}>
+                <option value="">모든 연도</option>{facets.year.map(y => <option key={y} value={String(y)}>{y}년</option>)}
             </select>}
             {isSchool && <select aria-label="시험" value={term} onChange={e => setTerm(e.target.value)}>
                 <option value="">모든 시험</option>{TERMS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
             </select>}
             {isNational && <select aria-label="월" value={month} onChange={e => setMonth(e.target.value)}>
-                <option value="">모든 달</option>{uniq(pool, d => d.semester).sort((a, b) => a - b).map(m => <option key={m} value={String(m)}>{m}월</option>)}
+                <option value="">모든 달</option>{facets.month.map(m => <option key={m} value={String(m)}>{m}월</option>)}
             </select>}
-            {uniq(pool, d => d.subject).length > 1 && <select aria-label="과목" value={subject} onChange={e => setSubject(e.target.value)}>
-                <option value="">모든 과목</option>{uniq(pool, d => d.subject).sort((a, b) => String(a).localeCompare(String(b), 'ko')).map(s => <option key={s} value={s}>{s}</option>)}
+            {facets.subject.length > 1 && <select aria-label="과목" value={subject} onChange={e => setSubject(e.target.value)}>
+                <option value="">모든 과목</option>{facets.subject.map(s => <option key={s} value={s}>{s}</option>)}
             </select>}
             {extraFiltered && <button type="button" className="rd-cat-reset" onClick={() => { setGrade(''); setYear(''); setTerm(''); setMonth(''); setSubject(''); }}>조건 지우기</button>}
         </div>}

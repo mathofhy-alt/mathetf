@@ -67,6 +67,58 @@ export async function DELETE(req: NextRequest) {
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError || !user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
+    // [12/22] 여러 장 한 번에 삭제 — ?ids=a,b,c (옮기기 PATCH·폴더 삭제와 같은 묶음 방식).
+    //   전에는 화면이 시험지마다 요청을 하나씩 보내 20장이면 서버 함수 20개·왕복 120번이 돌았다. 한 장 삭제(?id=)는 아래 그대로.
+    if (!id && searchParams.get('ids')) {
+        const ids = Array.from(new Set((searchParams.get('ids') || '').split(',').map(s => s.trim()).filter(Boolean))).slice(0, 100);
+        if (!ids.length) return NextResponse.json({ error: 'ID is required' }, { status: 400 });
+        try {
+            // 본인 것만 조회·삭제한다(user_id 조건을 조회와 삭제 양쪽에 건다)
+            const { data: found, error: fetchError } = await supabase
+                .from('user_items')
+                .select('id, type, reference_id, name')
+                .in('id', ids)
+                .eq('user_id', user.id);
+            if (fetchError) throw fetchError;
+            const items = found || [];
+            if (!items.length) return NextResponse.json({ error: 'Item not found or access denied', deleted: [], failed: ids }, { status: 404 });
+
+            // 저장소 파일 정리 — 실패해도 경고만 하고 행 삭제는 진행한다(한 장 삭제와 같은 규칙)
+            const exams = items.filter((i: any) => i.type === 'saved_exam' && i.reference_id);
+            if (exams.length) {
+                const { error: storageError } = await supabase.storage.from('exams')
+                    .remove(exams.flatMap((e: any) => [`${user.id}/${e.reference_id}.hml`, `${user.id}/${e.reference_id}.json`]));
+                await createAdminClient().storage.from('exams')
+                    .remove(exams.flatMap((e: any) => [`locked/${user.id}/${e.reference_id}.hml`, `locked/${user.id}/${e.reference_id}.json`])).catch(() => null);
+                if (storageError) console.warn('[StorageCleanup] Storage removal warning:', storageError.message);
+            }
+
+            const { data: gone, error: dbError } = await supabase
+                .from('user_items')
+                .delete()
+                .in('id', items.map((i: any) => i.id))
+                .eq('user_id', user.id)
+                .select('id');
+            if (dbError) throw dbError;
+            const deleted = new Set((gone || []).map((g: any) => g.id));
+
+            // 삭제 감사 로그 — 시험지마다 한 줄(best-effort)
+            try {
+                const rows = items.filter((i: any) => deleted.has(i.id)).map((i: any) => ({
+                    user_id: user.id, item_type: i.type, item_id: i.id,
+                    item_name: i.name ?? null, reference_id: i.reference_id ?? null,
+                    reason: 'user_delete_item',
+                }));
+                if (rows.length) await supabase.from('deletion_audit').insert(rows);
+            } catch (e) { console.warn('[DeletionAudit] item log failed:', (e as any)?.message); }
+
+            return NextResponse.json({ success: true, deleted: Array.from(deleted), failed: ids.filter(x => !deleted.has(x)) });
+        } catch (e: any) {
+            console.error('[StorageCleanup] Fatal Error during bulk deletion:', e);
+            return NextResponse.json({ error: e.message, deleted: [], failed: ids }, { status: 500 });
+        }
+    }
+
     if (!id) return NextResponse.json({ error: 'ID is required' }, { status: 400 });
 
     try {

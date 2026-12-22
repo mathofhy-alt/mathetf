@@ -5,6 +5,11 @@ import { Loader2, X } from 'lucide-react';
 import {logQuestionBankEvent} from '@/lib/analytics/question-bank';
 import { questionBankLoginUrl } from '@/lib/auth-return';
 
+// [12/22] 단원 목록 기억 — 창은 열 때마다 새로 붙어서(page.tsx 가 showAutoModal 일 때만 그림) 같은 범위인데도 매번 다시 받고 그동안 생성 단추가 잠겼다.
+//   같은 범위(자료·회차·교과외 여부)면 5분 동안 다시 받지 않는다(서버도 같은 목록을 10분 기억한다). 범위가 다르면(재출제 등) 열쇠가 달라 새로 받는다
+const FACETS_TTL_MS = 5 * 60_000;
+let facetsMemo: { key: string; at: number; data: { subject: string; unit: string }[] } | null = null;
+
 export default function AutoGenModal({
     onClose,
     onGenerate,
@@ -40,9 +45,11 @@ export default function AutoGenModal({
     const selectedDbIds = selectedDbs.map(db=>typeof db==='string'?db:db.id);  // 서버는 id 만 쓴다
     const selectionKey = selectedDbIds.join(',')+'|'+(initialFilters?.mockSlug||'');
     useEffect(()=>{
+        const memoKey=selectionKey+'|'+(includeOffCurriculum?1:0);
+        if(facetsMemo&&facetsMemo.key===memoKey&&Date.now()-facetsMemo.at<FACETS_TTL_MS){setFacets(facetsMemo.data);setFacetsLoading(false);setFacetsError('');return;}
         const controller=new AbortController();setFacetsLoading(true);setFacetsError('');
         fetch('/api/questions/facets',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({selectedDbs:selectedDbIds,includeOffCurriculum,mockSlug:initialFilters?.mockSlug})})
-          .then(async res=>{const data=await res.json();if(!res.ok||!data.success)throw new Error('출제 가능한 단원을 불러오지 못했습니다.');setFacets(data.data||[]);})
+          .then(async res=>{const data=await res.json();if(!res.ok||!data.success)throw new Error('출제 가능한 단원을 불러오지 못했습니다.');setFacets(data.data||[]);facetsMemo={key:memoKey,at:Date.now(),data:data.data||[]};})
           .catch(e=>{if(e.name!=='AbortError')setFacetsError(e.message);})
           .finally(()=>{if(!controller.signal.aborted)setFacetsLoading(false);});
         return ()=>controller.abort();
