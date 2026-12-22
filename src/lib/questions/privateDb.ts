@@ -29,6 +29,11 @@ export async function usablePrivateDbs(): Promise<PrivateDb[]> {
     const sb = createAdminClient();
     // Store purchases use the same scope and image authorization as owner-only DBs.
     // Unpublishing a book or changing its price does not revoke a purchase.
+    // [12/22] 서점 구매·내 전용 DB·전용 DB 결제를 동시에 읽는다 — 전에는 차례로 3~4왕복이 검색·단원 목록 요청마다 본 조회 앞에 붙었다
+    const isAdmin = user.email === ADMIN_EMAIL;
+    //   (.then 을 붙여야 요청이 바로 나간다 — 빌더는 await 할 때 출발한다. 오류는 던지지 않고 { error } 로 온다)
+    const mineTask = isAdmin ? null : sb.from('private_dbs').select('*').eq('owner_user_id', user.id).then(r => r);
+    const paidTask = isAdmin ? null : sb.from('purchased_items').select('item_id').eq('user_id', user.id).eq('item_type', PRIVATE_ITEM_TYPE).then(r => r);
     let storeRows: PrivateDb[] = [];
     try {
         const { data: bookPaid, error: paidError } = await sb.from('purchased_items').select('item_id').eq('user_id', user.id).eq('item_type', STORE_ITEM_TYPE);
@@ -51,9 +56,8 @@ export async function usablePrivateDbs(): Promise<PrivateDb[]> {
         const seen = new Set<string>();
         return [...((data || []) as PrivateDb[]), ...storeRows].filter(db => !seen.has(db.source_db_id) && !!seen.add(db.source_db_id));
     }
-    const { data: mine } = await sb.from('private_dbs').select('*').eq('owner_user_id', user.id);
+    const [{ data: mine }, { data: paid }] = await Promise.all([mineTask!, paidTask!]);
     if (!mine?.length) return storeRows;
-    const { data: paid } = await sb.from('purchased_items').select('item_id').eq('user_id', user.id).eq('item_type', PRIVATE_ITEM_TYPE);
     const paidIds = new Set((paid || []).map(p => p.item_id));
     return [...(mine as PrivateDb[]).filter(db => db.price === 0 || paidIds.has(db.id)), ...storeRows];
 }

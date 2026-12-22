@@ -93,9 +93,13 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
         // DB 미선택 → 즉시 기본 트리로 복원 (로딩 없음)
         if (!selectedDbIds || selectedDbIds.length === 0) {
             setTreeData(buildDefaultTree());
+            setLoadingUnits(false);
             return;
         }
 
+        // [12/22] 자료를 연달아 누르면 누를 때마다 요청이 나가고, 늦게 온 옛 응답이 최신 선택을 덮을 수 있었다 → 0.3초 모아서 한 번, 앞 요청은 취소
+        let alive = true;
+        const ac = new AbortController();
         const fetchTree = async () => {
             // DB목록(purchasedDbs) 로드 전이면 대기 — 빈 트리 캐시 오염 방지 (로드되면 deps로 재호출)
             if (!purchasedDbs || purchasedDbs.length === 0) return;
@@ -105,10 +109,12 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
             // 쮨시 히트 → DB 조회 없이 즉시 반환
             if (treeCache.current[cacheKey]) {
                 setTreeData(treeCache.current[cacheKey]);
+                setLoadingUnits(false);
                 return;
             }
 
             setLoadingUnits(true);
+            let facetFailed = false;
 
             const skeleton: Record<string, Record<string, Set<string>>> = {};
             const unitTotal: Record<string, Record<string, number>> = {};        // 단원별 문항수
@@ -172,10 +178,12 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
 
                     const facetRes = await fetch('/api/questions/facets', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json' }, signal: ac.signal,
                         body: JSON.stringify({ selectedDbs: selectedDbs.map((db: any) => typeof db === 'string' ? db : db.id), purchasedDbsCount: purchasedDbs?.length || 0, includeOffCurriculum, mockSlug:initialFilters?.mockSlug }),  // id 만 — 서버가 자료 목록에서 찾는다
                     });
                     const facetJson = await facetRes.json().catch(() => ({ data: [] }));
+                    if (!alive) return;
+                    if (!facetRes.ok) facetFailed = true;   // 실패한 응답으로 만든 트리는 기억하지 않는다(다음에 다시 받는다)
                     const data = facetJson?.data;
                     if (data) {
                         data.forEach((q: any) => {
@@ -234,12 +242,16 @@ export default function FilterSidebar({ dbFilter, selectedDbIds, purchasedDbs, o
             }).filter(node => node.unitNodes.length > 0);
 
             // 쮨시 저장 → 다음번 같은 DB 조합 선택 시 즉시 반환
-            treeCache.current[cacheKey] = newTree;
+            if (!alive) return;
+            if (!facetFailed) treeCache.current[cacheKey] = newTree;
             setTreeData(newTree);
             setLoadingUnits(false);
         };
 
-        fetchTree();
+        const cached = !!treeCache.current[[...selectedDbIds].sort().join(',') + (includeOffCurriculum ? '|off' : '')];
+        if (!cached && purchasedDbs && purchasedDbs.length > 0) setLoadingUnits(true);   // 0.3초 기다리는 동안 옛 트리를 새것처럼 보이지 않게
+        const timer = setTimeout(() => { fetchTree().catch(() => { if (alive) setLoadingUnits(false); }); }, cached ? 0 : 300);
+        return () => { alive = false; clearTimeout(timer); ac.abort(); };
         // purchasedDbs?.length 도 의존: DB목록이 늦게 로드돼도 facets 재호출(경쟁조건 수정)
         // includeOffCurriculum 도 의존: 켜고 끌 때 단원 트리가 즉시 바뀌어야 함
     }, [selectedDbIds?.join(','), purchasedDbs?.length, includeOffCurriculum]);

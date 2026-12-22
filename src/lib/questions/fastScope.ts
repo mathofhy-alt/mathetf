@@ -37,6 +37,8 @@ function memo<T>(key: string, ttlMs: number, make: () => Promise<T>): Promise<T>
 
 const freeCatalogCache = unstable_cache(async () => availableCatalog(), ['qb-catalog-v1'], { revalidate: 300, tags: ['qb-catalog'] });
 const cachedFreeCatalog = () => memo('catalog', 300_000, freeCatalogCache);
+/** [12/22] 자료 목록 API 용 — 무료 모드에서는 검색과 같은 5분 기억본을 쓴다(전에는 진입마다 6,946행을 새로 읽었다). 유료 모드는 사람마다 달라 그대로 읽는다. */
+export const sharedCatalog = () => isPersonalDbFree() ? cachedFreeCatalog() : availableCatalog();
 
 const requestedIds = (requested: unknown): string[] =>
     Array.isArray(requested) ? [...new Set(requested.map((db: any) => typeof db === 'string' ? db : db?.id).filter((id: unknown): id is string => typeof id === 'string'))] : [];

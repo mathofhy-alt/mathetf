@@ -1,4 +1,4 @@
-import { passStatus } from '@/lib/qbPass';
+import { passUnlimited } from '@/lib/qbPass';
 import { questionPreview } from '@/lib/bundlePolicy';
 import { createClient } from '@/utils/supabase/server';
 
@@ -29,7 +29,7 @@ export function trimQuestionImages<T extends ImageRow>(rows: T[], withSolutions:
 export async function canSeeSolutions(): Promise<boolean> {
     try {
         const { data, error } = await createClient().auth.getUser();
-        return !error && !!data?.user && (await passStatus(data.user)).unlimited;
+        return !error && !!data?.user && await passUnlimited(data.user);   // [12/5] passStatus(...).unlimited 와 같은 값(가벼운 계산)
     } catch {
         return false;
     }

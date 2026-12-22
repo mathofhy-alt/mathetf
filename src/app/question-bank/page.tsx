@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { usePassInfo } from '@/lib/usePassInfo';
-import { PERSONAL_DB_FREE_MODE, SAVED_EXAM_LIMIT } from '@/lib/config';
+import { SAVED_EXAM_LIMIT } from '@/lib/config';
 import { questionBankLoginUrl } from '@/lib/auth-return';
 import { DRAFT_KEY, parseDraft, draftContext, shouldRestoreDraft, shouldSearchRestoredDraft } from '@/lib/questions/draft';
 import { logQuestionBankEvent, questionBankSession } from '@/lib/analytics/question-bank';
@@ -350,6 +350,12 @@ export default function QuestionBankPage() {
 
     // Storage Explorer State
     const [showStorageModal, setShowStorageModal] = useState(false);
+    // [12/22] 보관함 창 안쪽은 한 번 연 뒤에만 그린다 — 닫힌 채로도 탐색기가 올라가 진입마다 아무도 안 보는 목록(/api/storage/folders?mode=all)을 받았다
+    const [storageOpened, setStorageOpened] = useState(false);
+    useEffect(() => { if (showStorageModal) setStorageOpened(true); }, [showStorageModal]);
+    const [moveUnitId, setMoveUnitId] = useState<string | null>(null);   // 운영자 「단원 옮기기」를 펼친 카드
+    const moveSelRef = useRef<HTMLSelectElement | null>(null);
+    useEffect(() => { if (moveUnitId) try { (moveSelRef.current as any)?.showPicker?.(); } catch { /* 지원하지 않는 브라우저는 한 번 더 누른다 */ } }, [moveUnitId]);
     const [storageModalMode, setStorageModalMode] = useState<'all' | 'db' | 'exam'>('all');
     // DB/시험지 모달용 프리페치 — 버튼 누르기 전에 미리 받아둬서 열자마자 목록 표시
     const [storagePrefetch, setStoragePrefetch] = useState<{ db?: any; exam?: any }>({});
@@ -429,17 +435,14 @@ export default function QuestionBankPage() {
             setUser(data.user);
             setAuthChecked(true);
             logQb(data.user ? 'qb_enter' : 'qb_login_wall');
-            if (data.user) void loadPass();
             if (data.user) {
                 // [10/7] 예전엔 여기서 /api/storage/sync 로 전체 자료(약 2,200개)를 회원마다 user_items 에 복사했다.
                 //   지금 출제 자료 창(SourceCatalog)은 /api/questions/catalog 를 바로 읽어서 그 복사본을 아무도 안 쓴다.
                 //   방문할 때마다 수천 행을 읽고 쓰기만 해서(누적 58만 행) 뺐다.
                 fetchPurchasedDbs(data.user.id, data.user.email ?? undefined).finally(() => setIsDbInitialized(true));
                 fetchMyPoints(data.user.id);
-            } else if (PERSONAL_DB_FREE_MODE) {
-                // 비로그인이어도 무료 모드라면 DB 목록 자동 로드
-                fetchPurchasedDbs('', '').finally(() => setIsDbInitialized(true));
             } else {
+                // [12/22] 비로그인은 회원 전용 안내만 보인다(10/26) — 쓰지도 않는 자료 목록(압축 뒤 300KB 대)을 받지 않는다
                 setIsDbInitialized(true);
             }
         });
@@ -450,7 +453,7 @@ export default function QuestionBankPage() {
 
     const fetchPurchasedDbs = async (userId: string, userEmail?: string) => {
         try {
-            const response = await fetch('/api/questions/catalog');
+            const response = await fetch(hasEntryContext(new URLSearchParams(window.location.search)) ? '/api/questions/catalog?fresh=1' : '/api/questions/catalog');   // [12/22] 링크 진입은 새 목록(방금 등록된 회차 대비)
             const result = await response.json();
             if (!response.ok || !result.success) throw new Error(result.error || '자료 목록을 불러오지 못했습니다.');
             const ready = result.data.filter((db: any) => !db.availability);
@@ -1015,7 +1018,7 @@ export default function QuestionBankPage() {
         // 병렬 API 호출 (기존 for-await 직렬 → Promise.allSettled 병렬)
         const apiResults = await Promise.allSettled(
             eligible.map(baseQ =>
-                fetch(`/api/pro/similar-questions?id=${baseQ.id}&limit=1`)
+                fetch(`/api/pro/similar-questions?id=${baseQ.id}&limit=1&nolog=1`)
                     .then(r => r.ok ? r.json() : null)
                     .catch(() => null)
                     .then(data => ({
@@ -1096,7 +1099,6 @@ export default function QuestionBankPage() {
     };
 
     const toggleCart = (question: any) => {
-        logQb('qb_cart_add');   // [퍼널] 첫 담기 1회만
         if (cart.find(q => q.id === question.id)) {
             setCart(cart.filter(q => q.id !== question.id));
         } else {
@@ -1104,6 +1106,7 @@ export default function QuestionBankPage() {
                 showToast(`한 시험지에 최대 ${MAX_CART_SIZE}문제까지만 담을 수 있습니다.`, 'info');
                 return;
             }
+            logQb('qb_cart_add');   // [퍼널] 담을 때만(12/22 — 전에는 뺄 때도 나갔다)
             setCart([...cart, question]);
         }
     };
@@ -1344,7 +1347,8 @@ export default function QuestionBankPage() {
       const params=new URLSearchParams(window.location.search);
       if(!draftReady||!isDbInitialized||restoredDraftRef.current||entryStarted.current||params.has('resume')||!hasEntryContext(params))return;
       entryStarted.current=true;
-      fetch(`/api/questions/entry?${params}`).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error);
+      const entryQuery=new URLSearchParams(params);if(entryQuery.get('demo')!=='1'&&!entryQuery.get('blueprint'))entryQuery.set('noq','1');   // [12/22] 문항은 아래 검색이 받는다
+      fetch(`/api/questions/entry?${entryQuery}`).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error);
        setSelectedDbIds(d.dbIds);setFilterState(d.filters);setFilterVersion(v=>v+1);setEntryLabel(d.label);
        if(d.demo){const detail=await fetch('/api/questions/by-ids',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:d.data.map((q:any)=>q.id)})}).then(r=>r.json());
         if(detail.data?.length!==5)throw Error('예시 문항을 불러오지 못했습니다.');setCart(d.data.map((q:any)=>detail.data.find((x:any)=>x.id===q.id)));setExamTitle('기출 5문항 체험');setViewMode('review');logQb('qb_demo');}
@@ -1544,7 +1548,7 @@ export default function QuestionBankPage() {
                                 </div>
                             )}
                             <div className="flex-1 min-h-0">
-                            {storageModalMode === 'db' ? <SourceCatalog
+                            {!storageOpened ? null : storageModalMode === 'db' ? <SourceCatalog
                                 items={guestDbInitialData?.items || []}
                                 selectedIds={selectedDbIds}
                                 onItemSelect={handleStorageItemSelect}
@@ -2156,11 +2160,18 @@ export default function QuestionBankPage() {
                                                     </span>
                                                 )}
                                                 {/* [10/20] 운영자 전용 단원 옮기기 — 같은 과목 단원은 바로, 다른 과목은 이동 대기 */}
-                                                {isAdmin && (
+                                                {/* [12/22] 누른 카드에만 목록을 그린다 — 전에는 카드마다 선택지 약 58개를 매 렌더 새로 만들었다 */}
+                                                {isAdmin && moveUnitId !== q.id && (
+                                                    <button type="button" data-no-drag="true"
+                                                        onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setMoveUnitId(q.id); }}
+                                                        className="text-[10px] font-bold text-slate-500 border border-slate-200 rounded-md px-1 py-0.5 bg-white whitespace-nowrap">단원 옮기기</button>
+                                                )}
+                                                {isAdmin && moveUnitId === q.id && (
                                                     <select
-                                                        data-no-drag="true" aria-label="단원 옮기기" value=""
+                                                        data-no-drag="true" aria-label="단원 옮기기" value="" autoFocus ref={moveSelRef}
                                                         onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}
-                                                        onChange={e => moveUnit(q, e.target.value)}
+                                                        onBlur={() => setMoveUnitId(null)}
+                                                        onChange={e => { setMoveUnitId(null); moveUnit(q, e.target.value); }}
                                                         className="text-[10px] font-bold text-slate-500 border border-slate-200 rounded-md px-1 py-0.5 bg-white max-w-[7.5rem]"
                                                     >
                                                         <option value="">단원 옮기기</option>

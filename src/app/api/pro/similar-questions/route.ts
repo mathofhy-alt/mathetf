@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { createAdminClient } from '@/utils/supabase/server-admin';
 import { isPersonalDbFree } from '@/lib/config';
+import { canSeeSolutions } from '@/lib/questions/imageAccess';
+import { loadCardImages } from '@/lib/questions/cardImages';
 
 /**
  * GET /api/pro/similar-questions?id={questionId}&limit={limit}&basis={statement|solution}
@@ -20,7 +22,8 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
-    const limit = parseInt(searchParams.get('limit') || '5');
+    // [12/22] 상한 20 — 전에는 요청이 정한 만큼(limit=500 도) 그대로 돌려줬다
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '5') || 5, 1), 20);
     const threshold = parseFloat(searchParams.get('threshold') || '0.5');
     const basisParam = searchParams.get('basis') === 'statement' ? 'statement' : 'solution';
 
@@ -54,7 +57,8 @@ export async function GET(req: NextRequest) {
             return NextResponse.json({success:false,error:'로그인 후 유사 문항을 찾아볼 수 있습니다.'},{status:401});
         }
         // [12/4] 클릭 기록은 로그인 확인 뒤에 — 전에는 비로그인 요청도 기록돼 재정렬 우선순위를 부풀릴 수 있었다
-        await admin.from('similar_click_log').insert({ question_id: id }).then(() => null, () => null);
+        // [12/22] nolog=1(유사문항 자동추가) 은 버튼 클릭이 아니므로 남기지 않는다 — 문항 수만큼 기록돼 우선순위를 부풀렸다
+        if (searchParams.get('nolog') !== '1') await admin.from('similar_click_log').insert({ question_id: id }).then(() => null, () => null);
         const isAdmin = user.email === 'mathofhy@naver.com';
         let precomputed: any[] | null = null;
         // [12/4 대표] 쌍둥이 문항(같은 구조, 수치만 다름) / 확장 문항(같은 원리, 새 설정) 두 탭.
@@ -210,7 +214,8 @@ export async function GET(req: NextRequest) {
                     allowed_bin_ids: allowedBinIds // ★ DB 레벨 필터링
                 });
             if (searchError) throw searchError;
-            similarQuestions = data;
+            // [12/22] 발문 글(plain_text)은 응답에 싣지 않는다 — 미리 계산 갈래는 이미 빼는데 이 갈래만 그대로 나갔다(화면은 쓰지 않는다)
+            similarQuestions = (data || []).map(({ plain_text, ...pub }: any) => { void plain_text; return pub; });
         }
 
         // 4. Filter results based on purchased DB metadata
@@ -299,18 +304,9 @@ export async function GET(req: NextRequest) {
                 results.map((r: any) => [r.id, r.similarity])
             );
 
-            // images만 조회 (questions 전체 재조회 불필요)
-            const { data: images } = await admin   // [10/8] 결과는 sorted 문항뿐 — 서버 권한으로 그림 조회
-                .from('question_images')
-                .select('*')
-                .in('question_id', resultIds);
-
-            // question_id 기준으로 그룹화
-            const imagesMap: Record<string, any[]> = {};
-            for (const img of images || []) {
-                if (!imagesMap[img.question_id]) imagesMap[img.question_id] = [];
-                imagesMap[img.question_id].push(img);
-            }
+            // [보안 12/22] 그림은 검색·그림 API 와 같은 규칙으로 거른다(loadCardImages).
+            //   전에는 select('*') 그대로 돌려줘 이용권 없는 회원도 해설 캡쳐 주소와 한글 원본 그림을 받을 수 있었다.
+            const imagesMap = await loadCardImages(admin, resultIds, { withSolutions: canSeeSolutions() });
 
             // RPC 결과 순서 유지하면서 similarity + images 병합
             const rpcResults = results;

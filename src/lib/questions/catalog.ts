@@ -18,18 +18,15 @@ export async function readAllPages<T>(makeQuery: (from: number, to: number) => P
  *   앞 guess 쪽을 동시에 보내고(빈 쪽은 값싸다), 마지막 쪽까지 꽉 찼으면 그 뒤는 예전처럼 차례로 이어 읽는다. 순서·내용은 같다.
  */
 async function readPagesTogether<T>(makeQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>, guess = 8): Promise<T[]> {
-    const pages = await Promise.all(Array.from({ length: guess }, (_, i) => makeQuery(i * 1000, i * 1000 + 999)));
+    // [12/22] 묶음(guess 쪽)이 꽉 차면 다음 묶음도 동시에 읽는다. 전에는 8,000행을 넘는 순간 그 뒤를 한 쪽씩 차례로 읽게 돼 있었다(12/22 현재 6,946행).
     const rows: T[] = [];
-    for (const { data, error } of pages) {
-        if (error) throw new Error('자료 목록을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.');
-        rows.push(...(data || []));
-        if (!data || data.length < 1000) return rows;
-    }
-    for (let from = guess * 1000; ; from += 1000) {
-        const { data, error } = await makeQuery(from, from + 999);
-        if (error) throw new Error('자료 목록을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.');
-        rows.push(...(data || []));
-        if (!data || data.length < 1000) return rows;
+    for (let base = 0; ; base += guess) {
+        const pages = await Promise.all(Array.from({ length: guess }, (_, i) => makeQuery((base + i) * 1000, (base + i) * 1000 + 999)));
+        for (const { data, error } of pages) {
+            if (error) throw new Error('자료 목록을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.');
+            rows.push(...(data || []));
+            if (!data || data.length < 1000) return rows;
+        }
     }
 }
 

@@ -109,6 +109,9 @@ export async function middleware(request: NextRequest) {
         return NextResponse.rewrite(url)
     }
 
+    // [12/22] 로그인과 무관한 경로는 인증 서버 왕복 없이 보낸다 — 배포 확인(열린 탭마다 60초에 한 번)·크론이 매번 세션 확인을 탔다
+    if (request.nextUrl.pathname === '/api/client-release' || request.nextUrl.pathname.startsWith('/api/cron/')) return NextResponse.next()
+
     return await updateSession(request)
 }
 

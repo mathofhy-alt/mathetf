@@ -21,7 +21,9 @@ export function usePassInfo(enabled = true) {
         mounted.current = true;
         if (!enabled) setInfo(null);
         void refresh();
-        const resume = () => { if (document.visibilityState === 'visible') void refresh(); };
+        // [12/22] 탭으로 돌아오면 focus 와 visibilitychange 가 연달아 난다 — 2초 안의 두 번째는 건너뛴다(직접 부르는 refresh 는 그대로)
+        let last = Date.now();
+        const resume = () => { if (document.visibilityState !== 'visible' || Date.now() - last < 2000) return; last = Date.now(); void refresh(); };
         window.addEventListener('focus', resume);
         document.addEventListener('visibilitychange', resume);
         return () => {

@@ -63,6 +63,26 @@ export function passUntilFrom(purchases: { created_at: string; item_id?: string 
     return until ? new Date(until) : null;
 }
 
+/**
+ * [12/5] passStatus(user).unlimited 와 같은 값만 가볍게 계산한다 — 해설 캡쳐 권한 확인(canSeeSolutions)용.
+ *   passStatus 는 이용권 화면에 쓰는 값(남은 횟수·특가·최근 접속자 수 등)까지 조회 7번 안팎을 세 단계로 돈다. 카드 그림을 줄 때마다
+ *   그걸 다 부르니 그림 요청이 검색보다 오래 걸렸다(검색 0.27초, 권한 확인 0.4초대). 무제한 여부는 운영자·유료화 여부·강사 이용권 구매 기록만 보면 된다.
+ *   ⚠ passStatus 의 unlimited 계산(active || 운영자 || !paywallOn())을 바꾸면 여기도 같이 바꿀 것.
+ */
+export async function passUnlimited(user: { id: string; email?: string | null }): Promise<boolean> {
+    if (user.email === ADMIN_EMAIL || !paywallOn()) return true;
+    const sb = createAdminClient();
+    const buys: any[] = [];
+    for (let from = 0; ; from += 1000) {
+        const { data, error } = await sb.from('purchased_items').select('*').eq('user_id', user.id).eq('item_type', QB_PASS.itemType).order('id').range(from, from + 999);
+        if (error) throw new Error('이용 기록을 확인하지 못했습니다.');
+        buys.push(...(data || []));
+        if ((data || []).length < 1000) break;
+    }
+    const until = passUntilFrom(buys);
+    return !!until && until.getTime() > Date.now();
+}
+
 export async function passStatus(user: { id: string; email?: string | null }): Promise<PassStatus> {
     const sb = createAdminClient();
     const oncePurchaseUsage = await hasSchemaCapability(sb, 'oncePurchaseUsage');

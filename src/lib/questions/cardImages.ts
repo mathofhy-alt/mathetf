@@ -67,3 +67,22 @@ export async function loadCardImages(
     }
     return images;
 }
+
+/**
+ * [12/22] 이미 거른 그림 행(id 만 있음)에 data 를 채운다 — /api/questions/by-ids 용.
+ *   전에는 문항과 함께 question_images.data 를 전부 읽은 뒤 걸렀다. 문제 캡쳐가 있는 문항의 한글 원본 그림(BMP·PNG base64, 장당 수십~수백 KB)을
+ *   DB 에서 읽고는 버렸다. 그림 API 가 10/1 에 고친 것과 같은 순서(목록 → 거르기 → 남은 것만 본문)로 맞춘다.
+ */
+export async function fillImageData(supabase: SupabaseClient, rows: { question_images?: any[] }[]): Promise<void> {
+    const ids = rows.flatMap(r => (r.question_images || []).map(i => i.id)).filter(Boolean);
+    if (!ids.length) return;
+    const dataById: Record<string, string> = {};
+    const chunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += 100) chunks.push(ids.slice(i, i + 100));
+    await Promise.all(chunks.map(async chunk => {
+        const { data, error } = await supabase.from('question_images').select('id, data').in('id', chunk);
+        if (error) throw error;
+        for (const r of data || []) dataById[r.id] = r.data;
+    }));
+    for (const r of rows) if (r.question_images) r.question_images = r.question_images.map(i => ({ ...i, data: dataById[i.id] ?? '' }));
+}
