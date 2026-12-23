@@ -161,6 +161,7 @@ export default function QuestionBankPage() {
     const [solutionTarget, setSolutionTarget] = useState<any | null>(null);
     const [showConfigModal, setShowConfigModal] = useState(false);
     const [showSource, setShowSource] = useState(true);   // [11/11 대표] 시험지 설정 창 「출처 표시」 — 기본 켜짐
+    const [showPoints, setShowPoints] = useState(false);   // [12/23 대표] 「배점 표시」 — 기본 꺼짐, 켠 사람만 출처 뒤에 [4.0점]
     const [viewMode, setViewMode] = useState<'search' | 'review'>('search');
     const [searchSortBy, setSearchSortBy] = useState<'type' | 'exam'>('type');
     const searchSortRef = useRef<'type' | 'exam'>('type');
@@ -1411,10 +1412,11 @@ export default function QuestionBankPage() {
     };
 
     // Config Confirmed -> Open Save Modal
-    const handleConfigConfirm = (title: string, qpc: number, src: boolean) => {
+    const handleConfigConfirm = (title: string, qpc: number, src: boolean, pts: boolean) => {
         setExamTitle(title);
         setQuestionsPerColumn(qpc);
         setShowSource(src);
+        setShowPoints(pts);
         setShowConfigModal(false);
         setShowSaveModal(true);
     };
@@ -1429,7 +1431,7 @@ export default function QuestionBankPage() {
 
         try {
             const payload = { ids: cart.map(q => q.id), title: examTitle, folderId: folderId || 'root',
-                dbIds: selectedDbIds, questionsPerColumn, filters: filterState, ...(showSource ? { showSource: true } : {}) };
+                dbIds: selectedDbIds, questionsPerColumn, filters: filterState, ...(showSource ? { showSource: true } : {}), ...(showPoints ? { showPoints: true } : {}) };
             const serialized = JSON.stringify(payload);
             let pending = pendingSaveRequest.current;
             try { pending ||= JSON.parse(sessionStorage.getItem('qb-pending-save') || 'null'); } catch {}
@@ -2361,6 +2363,7 @@ export default function QuestionBankPage() {
                         initialTitle={examTitle}
                         initialQuestionsPerColumn={questionsPerColumn}
                         initialShowSource={showSource}
+                        initialShowPoints={showPoints}
                         onClose={() => setShowConfigModal(false)}
                         onConfirm={handleConfigConfirm}
                         isGenerating={isGenerating}

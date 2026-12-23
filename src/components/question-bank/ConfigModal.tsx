@@ -5,23 +5,25 @@ import { X } from 'lucide-react';
 
 interface ConfigModalProps {
     onClose: () => void;
-    onConfirm: (title: string, questionsPerColumn: number, showSource: boolean) => void;
+    onConfirm: (title: string, questionsPerColumn: number, showSource: boolean, showPoints: boolean) => void;
     isGenerating: boolean;
     onDraftChange?: (title:string, questionsPerColumn:number) => void;
     initialTitle?: string;
     initialQuestionsPerColumn?: number;
     initialShowSource?: boolean;
+    initialShowPoints?: boolean;
 }
 
-export default function ConfigModal({ onClose, onConfirm, isGenerating, initialTitle = '', initialQuestionsPerColumn = 2, initialShowSource = true, onDraftChange }: ConfigModalProps) {
+export default function ConfigModal({ onClose, onConfirm, isGenerating, initialTitle = '', initialQuestionsPerColumn = 2, initialShowSource = true, initialShowPoints = false, onDraftChange }: ConfigModalProps) {
     const [title, setTitle] = useState(initialTitle);
     const [questionsPerColumn, setQuestionsPerColumn] = useState(initialQuestionsPerColumn);
     const [showSource, setShowSource] = useState(initialShowSource);
+    const [showPoints, setShowPoints] = useState(initialShowPoints);   // [12/23 대표] 배점 표시 — 기본 꺼짐
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         if (!title.trim()) return;
-        onConfirm(title, questionsPerColumn, showSource);
+        onConfirm(title, questionsPerColumn, showSource, showPoints);
     };
 
     return (
@@ -91,6 +93,21 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
                         </label>
                         <p className="rd-help">
                             문제마다 바로 위에 출처를 한 줄로 넣습니다. 예: [출처] ○○고등학교 2025 2학기 기말 공통수학2 17번
+                        </p>
+                    </div>
+
+                    <div className="rd-field">
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                            <input
+                                type="checkbox" aria-label="배점 표시"
+                                checked={showPoints}
+                                onChange={(e) => setShowPoints(e.target.checked)}
+                                style={{ width: 18, height: 18, accentColor: '#497AB7' }}
+                            />
+                            <span className="rd-field-label" style={{ margin: 0 }}>배점 표시</span>
+                        </label>
+                        <p className="rd-help">
+                            원래 시험의 배점을 출처 뒤에 붙입니다. 예: [출처] ○○고등학교 2025 2학기 기말 공통수학2 17번 [4.0점]. 배점이 확인된 문제에만 표시됩니다.
                         </p>
                     </div>
                     </div>
