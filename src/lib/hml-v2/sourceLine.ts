@@ -1,5 +1,6 @@
 /**
  * [11/11 대표] 시험지 만들기 「출처 표시」 — 문항마다 문제 바로 위에 번호 없는 [출처] 줄.
+ *   [12/23 대표] 「배점 표시」 — 출처 뒤에 원본 배점 `[4.0점]`. 배점이 없는 문항에는 붙이지 않는다. 출처 없이 배점만 켜면 `[4.0점]` 한 줄.
  *   서식은 10/31 대표 확정(scratch/predict-hml-src.ts): 출처 문단은 CHOICE 서식(번호 없음)으로 맨 앞,
  *   번호는 문제 첫 문단(QUESTION). 원래 QUESTION 문단이 없으면 첫 문단을 QUESTION 으로 바꾼다.
  *   ⚠ question_number 를 시험지 번호로 덮어쓰기 '전에' 불러야 원본 번호가 들어간다.
@@ -30,8 +31,15 @@ export function sourceLabel(q: Src): string {
     return text ? `[출처] ${text}${no}` : '';
 }
 
-export function withSourceLine(contentXml: string, q: Src): string {
-    const label = sourceLabel(q);
+/** 원본 배점 글자 — 학교 시험은 소수 첫째 자리까지(4.0점), 모의고사는 시험지 표기대로 정수(4점). 없으면 빈 글자 */
+export function pointsLabel(q: Src, points: number | string | null | undefined): string {
+    const p = Number(points);
+    if (points == null || points === '' || !Number.isFinite(p) || p <= 0) return '';
+    return MOCK.has(String(q.school || '').trim()) && Number.isInteger(p) ? `[${p}점]` : `[${p.toFixed(1)}점]`;
+}
+
+export function withSourceLine(contentXml: string, q: Src, opt: { source?: boolean; points?: number | string | null } = { source: true }): string {
+    const label = [opt.source === false ? '' : sourceLabel(q), pointsLabel(q, opt.points)].filter(Boolean).join(' ');
     const i = contentXml.search(/<P[\s>]/);   // <PICTURE 등은 건너뛴다
     if (!label || i < 0) return contentXml;
     let body = contentXml.slice(i);

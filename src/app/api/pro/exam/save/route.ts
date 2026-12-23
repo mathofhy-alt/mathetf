@@ -64,7 +64,8 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({success:false,error:'저장 요청 ID가 필요합니다.'},{status:400});
         const { ids, questions: rawQuestions, title, folderId, dbIds, questionsPerColumn } = body;
         const showSource = body?.showSource === true;   // [11/11 대표] 출처 표시 — 문항 위에 [출처] 줄
-        requestFingerprint = createHash('sha256').update(JSON.stringify({ids,title,folderId,dbIds,questionsPerColumn,filters:body.filters,...(showSource?{showSource}:{})})).digest('hex');
+        const showPoints = body?.showPoints === true;   // [12/23 대표] 배점 표시 — 출처 줄 뒤에 원본 배점 [4.0점](켠 사람만)
+        requestFingerprint = createHash('sha256').update(JSON.stringify({ids,title,folderId,dbIds,questionsPerColumn,filters:body.filters,...(showSource?{showSource}:{}),...(showPoints?{showPoints}:{})})).digest('hex');
         // [12/22] 재전송 검사·이용권·보관함 개수·폴더·자료 목록·전용 교재·같은 이름 조회는 서로 결과를 쓰지 않는다 → 한꺼번에 보낸다.
         //   전에는 차례로 7~10왕복이었다. 판정 순서와 오류 문구는 그대로 두려고, 결과는 아래에서 예전 순서대로 하나씩 꺼내 검사한다.
         const folderAsked = !!folderId && folderId !== 'root';
@@ -349,6 +350,15 @@ export async function POST(req: NextRequest) {
 
         if (questions.length === 0) return NextResponse.json({ success: false, error: 'No questions provided' }, { status: 400 });
 
+        // [12/23] 배점 표시를 켰을 때만 배점 표를 읽는다. 읽기에 실패하면 배점 없이 만든다(시험지 생성은 막지 않는다).
+        const pointsById = new Map<string, number>();
+        if (showPoints) {
+            const { data: pts, error: ptsError } = await admin.from('question_points').select('question_id,points').in('question_id', questions.map((q: any) => q.id));
+            if (ptsError) console.error('[exam/save] 배점 읽기 실패', ptsError.message);
+            for (const p of pts || []) pointsById.set(p.question_id, Number(p.points));
+        }
+        const lineAdded = showSource || showPoints;
+
         // 2. Prepare questions for HML
         questions.forEach((q, idx) => {
             if (!q.content_xml || q.content_xml.trim().length === 0) {
@@ -356,7 +366,7 @@ export async function POST(req: NextRequest) {
                 q.content_xml = q.fragment_xml;
             }
             validateQuestionXml(q.content_xml);
-            if (showSource) q.content_xml = withSourceLine(q.content_xml, q);   // 원본 번호로 — 번호 덮어쓰기 전에
+            if (lineAdded) q.content_xml = withSourceLine(q.content_xml, q, { source: showSource, points: pointsById.get(q.id) });   // 원본 번호로 — 번호 덮어쓰기 전에
             q.question_number = idx + 1;
         });
 
@@ -384,7 +394,7 @@ export async function POST(req: NextRequest) {
             title: titleStr,
             date: dateStr,
             questionsPerColumn: questionsPerColumn || 2,
-            extraLinesPerQuestion: showSource ? 1 : 0,
+            extraLinesPerQuestion: lineAdded ? 1 : 0,
         });
 
         if (!result || result.questionCount!==ids.length) throw new Error("시험지 문항 수가 일치하지 않습니다.");
@@ -412,6 +422,7 @@ export async function POST(req: NextRequest) {
             question_count: questions.length,
             questions_per_column:questionsPerColumn,
             show_source:showSource,
+            ...(showPoints ? { show_points: true } : {}),
             filters:parseDraft(JSON.stringify({version:1,updatedAt:Date.now(),cartIds:[],selectedDbIds:[],filters:body.filters}))?.filters||null,
             file_bytes:Buffer.byteLength(result.hmlContent,'utf8'),
             average_difficulty: avgDifficulty,
