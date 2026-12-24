@@ -1,3 +1,4 @@
+import { DEFAULT_TEMPLATE_ID, findTemplate, cleanTemplateInputs, templateFields } from '@/lib/hml-v2/templates';
 import { withSourceLine } from '@/lib/hml-v2/sourceLine';
 import { createHash, randomUUID } from 'crypto';
 import {parseDraft} from '@/lib/questions/draft';
@@ -65,7 +66,8 @@ export async function POST(req: NextRequest) {
         const { ids, questions: rawQuestions, title, folderId, dbIds, questionsPerColumn } = body;
         const showSource = body?.showSource === true;   // [11/11 대표] 출처 표시 — 문항 위에 [출처] 줄
         const showPoints = body?.showPoints === true;   // [12/23 대표] 배점 표시 — 출처 줄 뒤에 원본 배점 [4.0점](켠 사람만)
-        requestFingerprint = createHash('sha256').update(JSON.stringify({ids,title,folderId,dbIds,questionsPerColumn,filters:body.filters,...(showSource?{showSource}:{}),...(showPoints?{showPoints}:{})})).digest('hex');
+        const templateAsked = typeof body?.templateId === 'string' && body.templateId !== DEFAULT_TEMPLATE_ID ? body.templateId : null;   // [12/24 대표] 양식 선택 — 기본 양식이면 요청·지문이 전과 같다
+        requestFingerprint = createHash('sha256').update(JSON.stringify({ids,title,folderId,dbIds,questionsPerColumn,filters:body.filters,...(showSource?{showSource}:{}),...(showPoints?{showPoints}:{}),...(templateAsked?{templateId:templateAsked,templateInputs:body.templateInputs}:{})})).digest('hex');
         // [12/22] 재전송 검사·이용권·보관함 개수·폴더·자료 목록·전용 교재·같은 이름 조회는 서로 결과를 쓰지 않는다 → 한꺼번에 보낸다.
         //   전에는 차례로 7~10왕복이었다. 판정 순서와 오류 문구는 그대로 두려고, 결과는 아래에서 예전 순서대로 하나씩 꺼내 검사한다.
         const folderAsked = !!folderId && folderId !== 'root';
@@ -371,7 +373,11 @@ export async function POST(req: NextRequest) {
         });
 
         // 3. Load Template
+        // [12/24 대표] 양식 선택 — 열리지 않은 양식(운영자 전용)을 보내면 기본 양식으로 만든다.
+        const tpl = findTemplate(templateAsked, pass.admin);
+        const tplInputs = cleanTemplateInputs(tpl, body?.templateInputs);
         let templatePath = path.join(process.cwd(), '수학ETF양식.hml');
+        if (tpl.id === 'whimoon') templatePath = path.join(process.cwd(), '휘문형양식.hml');   // 파일 이름을 글자 그대로 적어야 배포 묶음에 들어간다
         if (!fs.existsSync(templatePath)) templatePath = path.join(process.cwd(), '재조립양식.hml');
         if (!fs.existsSync(templatePath)) templatePath = path.join(process.cwd(), 'hml v2-test-tem.hml');
         if (!fs.existsSync(templatePath)) templatePath = path.join(process.cwd(), 'template.hml');
@@ -395,6 +401,7 @@ export async function POST(req: NextRequest) {
             date: dateStr,
             questionsPerColumn: questionsPerColumn || 2,
             extraLinesPerQuestion: lineAdded ? 1 : 0,
+            ...(tpl.inputs.length ? { fields: templateFields(tpl, tplInputs, new Date()) } : {}),
         });
 
         if (!result || result.questionCount!==ids.length) throw new Error("시험지 문항 수가 일치하지 않습니다.");
@@ -423,6 +430,7 @@ export async function POST(req: NextRequest) {
             questions_per_column:questionsPerColumn,
             show_source:showSource,
             ...(showPoints ? { show_points: true } : {}),
+            ...(tpl.id !== DEFAULT_TEMPLATE_ID ? { template_id: tpl.id, template_inputs: tplInputs } : {}),
             filters:parseDraft(JSON.stringify({version:1,updatedAt:Date.now(),cartIds:[],selectedDbIds:[],filters:body.filters}))?.filters||null,
             file_bytes:Buffer.byteLength(result.hmlContent,'utf8'),
             average_difficulty: avgDifficulty,

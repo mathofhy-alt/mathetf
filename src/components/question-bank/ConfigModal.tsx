@@ -2,28 +2,50 @@
 
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
+import { DEFAULT_TEMPLATE_ID, templateDefaults, type ExamTemplate } from '@/lib/hml-v2/templates';
+
+export type TemplateChoice = { id: string; inputs: Record<string, string> };
 
 interface ConfigModalProps {
     onClose: () => void;
-    onConfirm: (title: string, questionsPerColumn: number, showSource: boolean, showPoints: boolean) => void;
+    onConfirm: (title: string, questionsPerColumn: number, showSource: boolean, showPoints: boolean, template: TemplateChoice) => void;
     isGenerating: boolean;
     onDraftChange?: (title:string, questionsPerColumn:number) => void;
     initialTitle?: string;
     initialQuestionsPerColumn?: number;
     initialShowSource?: boolean;
     initialShowPoints?: boolean;
+    // [12/24 대표] 양식 선택 — 고를 수 있는 양식이 둘 이상일 때만 칸이 보인다
+    templates?: ExamTemplate[];
+    initialTemplate?: TemplateChoice;
+    questions?: { subject?: string | null; question_type?: string | null }[];
 }
 
-export default function ConfigModal({ onClose, onConfirm, isGenerating, initialTitle = '', initialQuestionsPerColumn = 2, initialShowSource = true, initialShowPoints = false, onDraftChange }: ConfigModalProps) {
+export default function ConfigModal({ onClose, onConfirm, isGenerating, initialTitle = '', initialQuestionsPerColumn = 2, initialShowSource = true, initialShowPoints = false, onDraftChange, templates = [], initialTemplate, questions = [] }: ConfigModalProps) {
     const [title, setTitle] = useState(initialTitle);
     const [questionsPerColumn, setQuestionsPerColumn] = useState(initialQuestionsPerColumn);
     const [showSource, setShowSource] = useState(initialShowSource);
     const [showPoints, setShowPoints] = useState(initialShowPoints);   // [12/23 대표] 배점 표시 — 기본 꺼짐
 
+    const [templateId, setTemplateId] = useState(templates.some(t => t.id === initialTemplate?.id) ? initialTemplate!.id : DEFAULT_TEMPLATE_ID);
+    // 양식마다 적은 값을 따로 기억한다(양식을 바꿨다 돌아와도 남는다). 처음 고를 때는 담은 문항에서 센 값으로 채운다.
+    const [inputsById, setInputsById] = useState<Record<string, Record<string, string>>>(() => {
+        const t = templates.find(x => x.id === initialTemplate?.id);
+        return t ? { [t.id]: { ...templateDefaults(t, questions), ...initialTemplate!.inputs } } : {};
+    });
+    const template = templates.find(t => t.id === templateId);
+    const inputs = inputsById[templateId] || {};
+    const pickTemplate = (id: string) => {
+        const t = templates.find(x => x.id === id);
+        if (t && !inputsById[id]) setInputsById(p => ({ ...p, [id]: templateDefaults(t, questions) }));
+        setTemplateId(id);
+    };
+    const setInput = (key: string, value: string) => setInputsById(p => ({ ...p, [templateId]: { ...(p[templateId] || {}), [key]: value } }));
+
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         if (!title.trim()) return;
-        onConfirm(title, questionsPerColumn, showSource, showPoints);
+        onConfirm(title, questionsPerColumn, showSource, showPoints, { id: templateId, inputs });
     };
 
     return (
@@ -60,6 +82,43 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
                             무료·시험지 1장권·시험대비권·강사 이용권 모두 보관함에 저장한 뒤 한글(HML)·PDF로 받을 수 있습니다.
                         </p>
                     </div>
+
+                    {templates.length > 1 && (
+                    <div className="rd-field">
+                        <label className="rd-field-label">양식</label>
+                        <div className="rd-seg">
+                            {templates.map((t) => (
+                                <button key={t.id} type="button" aria-pressed={templateId === t.id} onClick={() => pickTemplate(t.id)}>
+                                    {t.name}
+                                </button>
+                            ))}
+                        </div>
+                        {template && <p className="rd-help">{template.desc}</p>}
+                        {template && template.inputs.length > 0 && (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10, marginTop: 10 }}>
+                                {template.inputs.map((inp) => (
+                                    <label key={inp.key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+                                        <span style={{ fontWeight: 600 }}>{inp.label}</span>
+                                        {inp.kind === 'select' ? (
+                                            <select aria-label={inp.label} className="rd-input" value={inputs[inp.key] || ''} onChange={(e) => setInput(inp.key, e.target.value)}>
+                                                <option value="">비움</option>
+                                                {inp.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                                            </select>
+                                        ) : (
+                                            <input aria-label={inp.label} type="text" inputMode="numeric" className="rd-input" maxLength={inp.maxLength} placeholder={inp.placeholder}
+                                                value={inputs[inp.key] || ''} onChange={(e) => setInput(inp.key, e.target.value)} />
+                                        )}
+                                    </label>
+                                ))}
+                            </div>
+                        )}
+                        {template?.subjectCodes && (
+                            <p className="rd-help">
+                                과목코드: {Object.entries(template.subjectCodes).map(([s, c]) => `${s} ${c}`).join(' · ')}. 비운 칸은 빈칸으로 찍혀 손으로 적을 수 있습니다.
+                            </p>
+                        )}
+                    </div>
+                    )}
 
                     <div className="rd-field">
                         <label className="rd-field-label">

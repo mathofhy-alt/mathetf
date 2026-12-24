@@ -16,7 +16,7 @@ import type { GenerateResult, DbQuestionImage, QuestionWithImages } from './type
 export function generateHmlFromTemplate(
     templateContent: string,
     questionsWithImages: QuestionWithImages[],
-    options?: { title?: string; date?: string; questionsPerColumn?: number; extraLinesPerQuestion?: number }
+    options?: { title?: string; date?: string; questionsPerColumn?: number; extraLinesPerQuestion?: number; fields?: Record<string, string> }
 ): GenerateResult {
 
     console.log(`[HML-V2 Surgical Generator] Processing ${questionsWithImages.length} questions`);
@@ -32,6 +32,10 @@ export function generateHmlFromTemplate(
         if (options.date) {
             templateContent = templateContent.split('{{DATE}}').join(escapeXml(options.date));
             console.log(`[HML-V2 Generator] Injected Date: ${options.date}`);
+        }
+        // [12/24] 양식별 입력 — {{KEY}} 자리에 값을 끼운다(templates.ts templateFields). 기본 양식은 fields 가 없어 그대로다.
+        if (options.fields) {
+            for (const [k, v] of Object.entries(options.fields)) templateContent = templateContent.split(`{{${k}}}`).join(escapeXml(v));
         }
     }
 
@@ -902,6 +906,9 @@ export function generateHmlFromTemplate(
     // [FIX V12] ENDNOTE RESTORATION (Miju Box)
     // If we accumulated endnotes and have a BOX_MIJU template pattern, inject it now.
 
+    // [12/24] 양식의 「문항 뒤 덧붙임」(예: 학교 시험지 마지막 장 맺음 상자)이 들어갈 자리 — 마지막 문항 뒤, 「정답 및 해설」 앞
+    const afterQuestionsAt = combinedContentXmlFull.length;
+
     if (allEndnotes.length > 0) {
         // Keep the native ENDNOTE controls and the direct SECTION/BOX_MIJU structure.
         // A single page break starts explanations in the first column of the next page.
@@ -1043,6 +1050,19 @@ export function generateHmlFromTemplate(
 
     if (!currentHml.includes(anchor)) {
         console.warn(`[HML-V2 Surgical Generator] Anchor "${anchor}" NOT found in template!`);
+    }
+
+    // [12/24] 양식에 {{AFTER_QUESTIONS_BEGIN}} … {{AFTER_QUESTIONS_END}} 문단으로 감싼 덩어리가 있으면 양식에서 떼어 마지막 문항 바로 뒤에 넣는다.
+    //   표시가 없는 양식(수학ETF양식)은 아무것도 달라지지 않는다.
+    {
+        const mark = (name: string) => new RegExp(`<P[^>]*>\\s*<TEXT[^>]*>\\s*(?:<CHAR>\\s*)?{{${name}}}(?:\\s*</CHAR>)?\\s*</TEXT>\\s*</P>`, 'i');
+        const b = currentHml.match(mark('AFTER_QUESTIONS_BEGIN'));
+        const e = currentHml.match(mark('AFTER_QUESTIONS_END'));
+        if (b && e && b.index! < e.index!) {
+            const block = currentHml.slice(b.index! + b[0].length, e.index!);
+            currentHml = currentHml.slice(0, b.index!) + currentHml.slice(e.index! + e[0].length);
+            combinedContentXmlFull = combinedContentXmlFull.slice(0, afterQuestionsAt) + block + combinedContentXmlFull.slice(afterQuestionsAt);
+        }
     }
 
     // Try to replace the entire containing paragraph first (Safe Mode)
