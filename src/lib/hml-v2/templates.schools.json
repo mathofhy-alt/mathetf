@@ -92,8 +92,7 @@
   ],
   "layout": {
    "page1Lines": 48,
-   "columnLines": 56,
-   "lineScale": 1.06
+   "columnLines": 56
   }
  },
  {
@@ -497,8 +496,7 @@
   ],
   "layout": {
    "page1Lines": 39,
-   "columnLines": 44,
-   "lineScale": 1.25
+   "columnLines": 44
   }
  },
  {
@@ -768,8 +766,7 @@
   ],
   "layout": {
    "page1Lines": 48,
-   "columnLines": 50,
-   "lineScale": 1.1
+   "columnLines": 50
   }
  },
  {
@@ -1224,8 +1221,7 @@
   ],
   "layout": {
    "page1Lines": 39,
-   "columnLines": 45,
-   "lineScale": 1.19
+   "columnLines": 45
   }
  },
  {
@@ -1564,8 +1560,7 @@
   ],
   "layout": {
    "page1Lines": 49,
-   "columnLines": 54,
-   "lineScale": 1.04
+   "columnLines": 54
   }
  },
  {
@@ -2014,8 +2009,7 @@
   ],
   "layout": {
    "page1Lines": 38,
-   "columnLines": 45,
-   "lineScale": 1.27
+   "columnLines": 45
   }
  },
  {
@@ -2094,8 +2088,7 @@
   ],
   "layout": {
    "page1Lines": 42,
-   "columnLines": 54,
-   "lineScale": 1.05
+   "columnLines": 54
   }
  },
  {
@@ -2326,8 +2319,7 @@
   ],
   "layout": {
    "page1Lines": 39,
-   "columnLines": 42,
-   "lineScale": 1.2
+   "columnLines": 42
   }
  },
  {
@@ -2364,8 +2356,7 @@
   ],
   "layout": {
    "page1Lines": 41,
-   "columnLines": 45,
-   "lineScale": 1.17
+   "columnLines": 45
   }
  },
  {
@@ -2558,9 +2549,8 @@
    }
   ],
   "layout": {
-   "page1Lines": 32,
-   "columnLines": 42,
-   "lineScale": 1.22
+   "page1Lines": 33,
+   "columnLines": 42
   }
  },
  {
@@ -2641,8 +2631,7 @@
   ],
   "layout": {
    "page1Lines": 38,
-   "columnLines": 45,
-   "lineScale": 1.22
+   "columnLines": 45
   }
  },
  {
@@ -2695,8 +2684,7 @@
   ],
   "layout": {
    "page1Lines": 37,
-   "columnLines": 42,
-   "lineScale": 1.15
+   "columnLines": 42
   }
  }
 ]
