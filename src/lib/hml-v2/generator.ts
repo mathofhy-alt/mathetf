@@ -1502,7 +1502,12 @@ function templateColumnWidth(xml: string): number {
     const landscape = /<PAGEDEF\b[^>]*Landscape="1"/.test(xml);
     const w = landscape ? num('PAGEDEF', 'Height') : num('PAGEDEF', 'Width');
     const l = num('PAGEMARGIN', 'Left'), r = num('PAGEMARGIN', 'Right');
-    const n = num('COLDEF', 'Count') || 1, gap = num('COLDEF', 'SameGap') || 0;
+    // 첫 쪽 머리 표 때문에 1단 정의가 먼저 나오는 양식이 있다 — 단 수가 가장 많은 정의(문제가 실리는 단)를 쓴다.
+    let n = 1, gap = 0;
+    for (const m of xml.matchAll(/<COLDEF\b[^>]*>/g)) {
+        const c = Number(m[0].match(/\bCount="(\d+)"/)?.[1] || 1);
+        if (c > n) { n = c; gap = Number(m[0].match(/\bSameGap="(-?\d+)"/)?.[1] || 0); }
+    }
     const col = Math.floor((w - l - r - gap * (n - 1)) / n);
     return Number.isFinite(col) && col > 0 ? col : 0;
 }

@@ -20,6 +20,34 @@ export function templateFilePath(id: string): string | null {
         case 'jinseon': return path.join(process.cwd(), 'exam-templates', 'jinseon.hml');
         case 'poongmoon': return path.join(process.cwd(), 'exam-templates', 'poongmoon.hml');
         case 'hyundai': return path.join(process.cwd(), 'exam-templates', 'hyundai.hml');
+        case 'garak': return path.join(process.cwd(), 'exam-templates', 'garak.hml');
+        case 'deoksu': return path.join(process.cwd(), 'exam-templates', 'deoksu.hml');
+        case 'munjeong': return path.join(process.cwd(), 'exam-templates', 'munjeong.hml');
+        case 'munhyeon': return path.join(process.cwd(), 'exam-templates', 'munhyeon.hml');
+        case 'bangsan': return path.join(process.cwd(), 'exam-templates', 'bangsan.hml');
+        case 'baemyung': return path.join(process.cwd(), 'exam-templates', 'baemyung.hml');
+        case 'boseong': return path.join(process.cwd(), 'exam-templates', 'boseong.hml');
+        case 'boin': return path.join(process.cwd(), 'exam-templates', 'boin.hml');
+        case 'youngdongil': return path.join(process.cwd(), 'exam-templates', 'youngdongil.hml');
+        case 'youngpa-girls': return path.join(process.cwd(), 'exam-templates', 'youngpa-girls.hml');
+        case 'ogeum': return path.join(process.cwd(), 'exam-templates', 'ogeum.hml');
+        case 'jamsin': return path.join(process.cwd(), 'exam-templates', 'jamsin.hml');
+        case 'jamsil': return path.join(process.cwd(), 'exam-templates', 'jamsil.hml');
+        case 'jamsil-girls': return path.join(process.cwd(), 'exam-templates', 'jamsil-girls.hml');
+        case 'jamil': return path.join(process.cwd(), 'exam-templates', 'jamil.hml');
+        case 'jeongsin-girls': return path.join(process.cwd(), 'exam-templates', 'jeongsin-girls.hml');
+        case 'changdeok-girls': return path.join(process.cwd(), 'exam-templates', 'changdeok-girls.hml');
+        case 'dongduk-girls': return path.join(process.cwd(), 'exam-templates', 'dongduk-girls.hml');
+        case 'banpo': return path.join(process.cwd(), 'exam-templates', 'banpo.hml');
+        case 'sangmun': return path.join(process.cwd(), 'exam-templates', 'sangmun.hml');
+        case 'seomun-girls': return path.join(process.cwd(), 'exam-templates', 'seomun-girls.hml');
+        case 'seoul': return path.join(process.cwd(), 'exam-templates', 'seoul.hml');
+        case 'seocho': return path.join(process.cwd(), 'exam-templates', 'seocho.hml');
+        case 'sehwa': return path.join(process.cwd(), 'exam-templates', 'sehwa.hml');
+        case 'sehwa-girls': return path.join(process.cwd(), 'exam-templates', 'sehwa-girls.hml');
+        case 'yangjae': return path.join(process.cwd(), 'exam-templates', 'yangjae.hml');
+        case 'eonnam': return path.join(process.cwd(), 'exam-templates', 'eonnam.hml');
+        case 'cheongdam': return path.join(process.cwd(), 'exam-templates', 'cheongdam.hml');
         default: return null;
     }
 }
