@@ -1,0 +1,870 @@
+[
+ {
+  "id": "gaepo",
+  "name": "개포고형",
+  "desc": "개포고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "X_DAY",
+   "X_MONTH",
+   "X_N_SHORT",
+   "X_N_WRITTEN",
+   "X_PERIOD",
+   "X_WEEKDAY",
+   "YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_MONTH",
+    "label": "시험 월",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_DAY",
+    "label": "시험 일",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_WEEKDAY",
+    "label": "요일",
+    "kind": "select",
+    "options": [
+     {
+      "value": "월",
+      "label": "월"
+     },
+     {
+      "value": "화",
+      "label": "화"
+     },
+     {
+      "value": "수",
+      "label": "수"
+     },
+     {
+      "value": "목",
+      "label": "목"
+     },
+     {
+      "value": "금",
+      "label": "금"
+     },
+     {
+      "value": "토",
+      "label": "토"
+     },
+     {
+      "value": "일",
+      "label": "일"
+     }
+    ]
+   },
+   {
+    "key": "X_PERIOD",
+    "label": "교시",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_N_WRITTEN",
+    "label": "서·논술형 문항 수",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_N_SHORT",
+    "label": "단답형 문항 수",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   }
+  ],
+  "layout": {
+   "page1Lines": 48,
+   "columnLines": 56,
+   "lineScale": 1.06
+  }
+ },
+ {
+  "id": "kyunggi",
+  "name": "경기고형",
+  "desc": "경기고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "N_ESSAY",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "X_DAY",
+   "X_MONTH",
+   "X_WEEKDAY",
+   "YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_MONTH",
+    "label": "시험 월",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_DAY",
+    "label": "시험 일",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_WEEKDAY",
+    "label": "요일",
+    "kind": "select",
+    "options": [
+     {
+      "value": "월",
+      "label": "월"
+     },
+     {
+      "value": "화",
+      "label": "화"
+     },
+     {
+      "value": "수",
+      "label": "수"
+     },
+     {
+      "value": "목",
+      "label": "목"
+     },
+     {
+      "value": "금",
+      "label": "금"
+     },
+     {
+      "value": "토",
+      "label": "토"
+     },
+     {
+      "value": "일",
+      "label": "일"
+     }
+    ]
+   }
+  ],
+  "layout": {
+   "page1Lines": 48,
+   "columnLines": 56
+  }
+ },
+ {
+  "id": "kyunggi-girls",
+  "name": "경기여고형",
+  "desc": "경기여고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "N_ESSAY",
+   "N_TOTAL",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "X_EXAM_DATE",
+   "YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_EXAM_DATE",
+    "label": "시험일",
+    "kind": "text",
+    "maxLength": 24
+   }
+  ],
+  "layout": {
+   "page1Lines": 57,
+   "columnLines": 59
+  }
+ },
+ {
+  "id": "dankook-sw",
+  "name": "단대소프트웨어고형",
+  "desc": "단대소프트웨어고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "N_ESSAY",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "YEAR"
+  ],
+  "inputs": [],
+  "layout": {
+   "page1Lines": 47,
+   "columnLines": 49
+  }
+ },
+ {
+  "id": "dankook",
+  "name": "단대부고형",
+  "desc": "단대부고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "N_ESSAY",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "YEAR"
+  ],
+  "inputs": [],
+  "layout": {
+   "page1Lines": 49,
+   "columnLines": 51
+  }
+ },
+ {
+  "id": "sejong",
+  "name": "서울세종고형",
+  "desc": "서울세종고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "N_ESSAY",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "X_CLASS_FROM",
+   "X_CLASS_TO",
+   "X_DAY",
+   "X_MONTH",
+   "X_PERIOD",
+   "X_WEEKDAY",
+   "YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_MONTH",
+    "label": "시험 월",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_DAY",
+    "label": "시험 일",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_WEEKDAY",
+    "label": "요일",
+    "kind": "select",
+    "options": [
+     {
+      "value": "월",
+      "label": "월"
+     },
+     {
+      "value": "화",
+      "label": "화"
+     },
+     {
+      "value": "수",
+      "label": "수"
+     },
+     {
+      "value": "목",
+      "label": "목"
+     },
+     {
+      "value": "금",
+      "label": "금"
+     },
+     {
+      "value": "토",
+      "label": "토"
+     },
+     {
+      "value": "일",
+      "label": "일"
+     }
+    ]
+   },
+   {
+    "key": "X_PERIOD",
+    "label": "교시",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_CLASS_FROM",
+    "label": "대상 첫 반",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_CLASS_TO",
+    "label": "대상 끝 반",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   }
+  ],
+  "layout": {
+   "page1Lines": 46,
+   "columnLines": 53
+  }
+ },
+ {
+  "id": "sookmyung",
+  "name": "숙명여고형",
+  "desc": "숙명여고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "N_ESSAY",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "X_DAY",
+   "X_MONTH",
+   "X_N_WRITTEN",
+   "X_PERIOD",
+   "X_YEAR",
+   "YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_YEAR",
+    "label": "시험 연도",
+    "kind": "text",
+    "maxLength": 4,
+    "numeric": true
+   },
+   {
+    "key": "X_MONTH",
+    "label": "시험 월",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_DAY",
+    "label": "시험 일",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_PERIOD",
+    "label": "교시",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_N_WRITTEN",
+    "label": "서·논술형 문항 수",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   }
+  ],
+  "layout": {
+   "page1Lines": 50,
+   "columnLines": 57
+  }
+ },
+ {
+  "id": "apgujeong",
+  "name": "압구정고형",
+  "desc": "압구정고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "N_ESSAY",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "X_CLASS_FROM",
+   "X_CLASS_TO",
+   "X_DAY",
+   "X_MONTH",
+   "X_PERIOD",
+   "X_WEEKDAY",
+   "X_YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_YEAR",
+    "label": "시험 연도",
+    "kind": "text",
+    "maxLength": 4,
+    "numeric": true
+   },
+   {
+    "key": "X_MONTH",
+    "label": "시험 월",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_DAY",
+    "label": "시험 일",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_WEEKDAY",
+    "label": "요일",
+    "kind": "select",
+    "options": [
+     {
+      "value": "월",
+      "label": "월"
+     },
+     {
+      "value": "화",
+      "label": "화"
+     },
+     {
+      "value": "수",
+      "label": "수"
+     },
+     {
+      "value": "목",
+      "label": "목"
+     },
+     {
+      "value": "금",
+      "label": "금"
+     },
+     {
+      "value": "토",
+      "label": "토"
+     },
+     {
+      "value": "일",
+      "label": "일"
+     }
+    ]
+   },
+   {
+    "key": "X_PERIOD",
+    "label": "교시",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_CLASS_FROM",
+    "label": "대상 첫 반",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_CLASS_TO",
+    "label": "대상 끝 반",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   }
+  ],
+  "layout": {
+   "page1Lines": 39,
+   "columnLines": 44,
+   "lineScale": 1.25
+  }
+ },
+ {
+  "id": "youngdong",
+  "name": "영동고형",
+  "desc": "영동고 시험지 모양입니다.",
+  "uses": [
+   "TITLE"
+  ],
+  "inputs": [],
+  "layout": {
+   "page1Lines": 53,
+   "columnLines": 55
+  }
+ },
+ {
+  "id": "eunkwang",
+  "name": "은광여고형",
+  "desc": "은광여고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "N_ESSAY",
+   "N_TOTAL",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "X_DAY",
+   "X_MONTH",
+   "X_N_PAGES",
+   "X_N_SHORT",
+   "X_PERIOD",
+   "X_YEAR",
+   "YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_YEAR",
+    "label": "시험 연도",
+    "kind": "text",
+    "maxLength": 4,
+    "numeric": true
+   },
+   {
+    "key": "X_MONTH",
+    "label": "시험 월",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_DAY",
+    "label": "시험 일",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_PERIOD",
+    "label": "교시",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_N_SHORT",
+    "label": "단답형 문항 수",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_N_PAGES",
+    "label": "문제지 쪽수",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   }
+  ],
+  "layout": {
+   "page1Lines": 52,
+   "columnLines": 54
+  }
+ },
+ {
+  "id": "joongdong",
+  "name": "중동고형",
+  "desc": "중동고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "X_EXAM_DATE",
+   "X_N_SHORT",
+   "X_N_WRITTEN",
+   "YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_EXAM_DATE",
+    "label": "시험일",
+    "kind": "text",
+    "maxLength": 24
+   },
+   {
+    "key": "X_N_WRITTEN",
+    "label": "서·논술형 문항 수",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_N_SHORT",
+    "label": "단답형 문항 수",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   }
+  ],
+  "layout": {
+   "page1Lines": 51,
+   "columnLines": 56
+  }
+ },
+ {
+  "id": "joongsan",
+  "name": "중산고형",
+  "desc": "중산고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "X_DAY",
+   "X_MONTH",
+   "X_N_PAGES",
+   "X_PERIOD",
+   "X_YEAR",
+   "YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_YEAR",
+    "label": "시험 연도",
+    "kind": "text",
+    "maxLength": 4,
+    "numeric": true
+   },
+   {
+    "key": "X_MONTH",
+    "label": "시험 월",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_DAY",
+    "label": "시험 일",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_PERIOD",
+    "label": "교시",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_N_PAGES",
+    "label": "문제지 쪽수",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   }
+  ],
+  "layout": {
+   "page1Lines": 51,
+   "columnLines": 56
+  }
+ },
+ {
+  "id": "cau",
+  "name": "중대부고형",
+  "desc": "중대부고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "N_ESSAY",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "X_DAY",
+   "X_MONTH",
+   "X_YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_YEAR",
+    "label": "시험 연도",
+    "kind": "text",
+    "maxLength": 4,
+    "numeric": true
+   },
+   {
+    "key": "X_MONTH",
+    "label": "시험 월",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_DAY",
+    "label": "시험 일",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   }
+  ],
+  "layout": {
+   "page1Lines": 50,
+   "columnLines": 52
+  }
+ },
+ {
+  "id": "jinseon",
+  "name": "진선여고형",
+  "desc": "진선여고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "N_ESSAY",
+   "SEMESTER",
+   "TERM",
+   "TITLE",
+   "X_EXAM_DATE",
+   "X_RANGE",
+   "X_TEACHERS",
+   "YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_EXAM_DATE",
+    "label": "시험일",
+    "kind": "text",
+    "maxLength": 24
+   },
+   {
+    "key": "X_TEACHERS",
+    "label": "출제교사",
+    "kind": "text",
+    "maxLength": 25
+   },
+   {
+    "key": "X_RANGE",
+    "label": "시험 범위",
+    "kind": "text",
+    "maxLength": 24
+   }
+  ],
+  "layout": {
+   "page1Lines": 48,
+   "columnLines": 50,
+   "lineScale": 1.1
+  }
+ },
+ {
+  "id": "poongmoon",
+  "name": "풍문고형",
+  "desc": "풍문고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "N_ESSAY",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "X_EXAM_DATE",
+   "X_N_PAGES",
+   "X_N_SHEETS",
+   "X_PERIOD",
+   "YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_EXAM_DATE",
+    "label": "시험일",
+    "kind": "text",
+    "maxLength": 24
+   },
+   {
+    "key": "X_PERIOD",
+    "label": "교시",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_N_PAGES",
+    "label": "문제지 쪽수",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   },
+   {
+    "key": "X_N_SHEETS",
+    "label": "문제지 장수",
+    "kind": "text",
+    "maxLength": 2,
+    "numeric": true
+   }
+  ],
+  "layout": {
+   "page1Lines": 51,
+   "columnLines": 56
+  }
+ },
+ {
+  "id": "hyundai",
+  "name": "현대고형",
+  "desc": "현대고 시험지 모양입니다.",
+  "uses": [
+   "GRADE",
+   "N_CHOICE",
+   "N_ESSAY",
+   "SEMESTER",
+   "SUBJECT_CODE",
+   "TERM",
+   "TITLE",
+   "X_EXAM_DATE",
+   "X_TARGET",
+   "X_TEACHERS",
+   "YEAR"
+  ],
+  "inputs": [
+   {
+    "key": "X_EXAM_DATE",
+    "label": "시험일",
+    "kind": "text",
+    "maxLength": 24
+   },
+   {
+    "key": "X_TARGET",
+    "label": "대상 반",
+    "kind": "text",
+    "maxLength": 25,
+    "placeholder": "1반 ~ 12반"
+   },
+   {
+    "key": "X_TEACHERS",
+    "label": "출제교사",
+    "kind": "text",
+    "maxLength": 25
+   }
+  ],
+  "layout": {
+   "page1Lines": 49,
+   "columnLines": 57
+  }
+ }
+]

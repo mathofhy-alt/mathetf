@@ -1,7 +1,9 @@
 // [12/24 대표] 시험지 양식 — 양식마다 한글 파일 하나 + 그 양식이 받는 입력 목록.
 //   완성 창은 여기 적힌 입력 칸을 그대로 그리고, 서버는 자리 표시({{KEY}})에 값을 끼운다.
-//   새 양식은 이 목록에 한 줄 추가하고 한글 파일을 저장소 맨 위에 두면 된다(화면 코드는 안 고친다).
+//   학교 양식은 templates.schools.json 에 한 덩어리, 한글 파일은 exam-templates/ 에, 파일 경로는 templateFiles.ts 에 둔다
+//   (셋 다 C:\selfmade\양식제작\register.py 가 만든다. 화면 코드는 안 고친다).
 //   화면·서버가 같이 쓰므로 파일 읽기 같은 서버 전용 코드는 넣지 않는다.
+import schoolDefs from './templates.schools.json';
 
 export type TemplateInput = {
     key: string;
@@ -11,6 +13,7 @@ export type TemplateInput = {
     maxLength?: number;
     placeholder?: string;
     help?: string;
+    numeric?: boolean;   // 숫자만 받는 칸(휴대폰 숫자 자판)
 };
 
 export type ExamTemplate = {
@@ -20,7 +23,29 @@ export type ExamTemplate = {
     adminOnly?: boolean;   // 누구에게 열지 정하기 전에는 운영자만
     inputs: TemplateInput[];
     subjectCodes?: Record<string, string>;   // 과목 → 과목코드(원본 시험지에서 읽은 가장 최근 값)
+    layout?: { page1Lines: number; columnLines: number; lineScale?: number };   // 지면이 기본 양식과 다를 때의 단 용량
 };
+
+// 양식 파일에 든 자리 표시(uses)를 보고 공통 입력 칸을 만든다. 학교마다 다른 칸(X_…)은 extra 로 뒤에 붙는다.
+const opts = (vs: string[], suffix: string) => vs.map(v => ({ value: v, label: `${v}${suffix}` }));
+function standardInputs(uses: string[]): TemplateInput[] {
+    const has = (...ks: string[]) => ks.some(k => uses.includes(k));
+    const out: TemplateInput[] = [];
+    if (has('SUBJECT_CODE')) out.push({ key: 'subjectCode', label: '과목코드', kind: 'text', maxLength: 3, numeric: true });
+    if (has('GRADE', 'TERM_LINE')) out.push({ key: 'grade', label: '학년', kind: 'select', options: opts(['1', '2', '3'], '학년') });
+    if (has('SEMESTER', 'TERM_LINE')) out.push({ key: 'semester', label: '학기', kind: 'select', options: opts(['1', '2'], '학기') });
+    if (has('TERM', 'TERM_LINE')) out.push({ key: 'term', label: '고사', kind: 'select', options: opts(['중간', '기말'], '고사') });
+    if (has('N_CHOICE', 'N_TOTAL')) out.push({ key: 'nChoice', label: '선택형 문항 수', kind: 'text', maxLength: 2, numeric: true, help: '담은 문항에서 센 값입니다. 다르면 고쳐 주세요.' });
+    if (has('N_ESSAY', 'N_TOTAL')) out.push({ key: 'nEssay', label: '서답형 문항 수', kind: 'text', maxLength: 2, numeric: true });
+    return out;
+}
+
+type SchoolDef = { id: string; name: string; desc: string; uses: string[]; inputs: TemplateInput[]; subjectCodes?: Record<string, string>; layout?: ExamTemplate['layout'] };
+const SCHOOL_TEMPLATES: ExamTemplate[] = (schoolDefs as SchoolDef[]).map(d => ({
+    id: d.id, name: d.name, desc: d.desc, adminOnly: true,   // 누구에게 열지는 대표가 완성품을 보고 정한다
+    subjectCodes: d.subjectCodes, layout: d.layout,
+    inputs: [...standardInputs(d.uses), ...d.inputs],
+}));
 
 export const DEFAULT_TEMPLATE_ID = 'mathetf';
 
@@ -30,15 +55,9 @@ export const EXAM_TEMPLATES: ExamTemplate[] = [
         id: 'whimoon', name: '휘문형', desc: '학교 시험지 모양(과목코드 머리말·맺음 상자)입니다.', adminOnly: true,
         // 휘문고 원본 57장 첫 쪽에서 읽은 값. 해마다 바뀌는 번호라 가장 최근 것을 적었다(2학년 과목은 2025년에 30번대 → 40번대).
         subjectCodes: { '공통수학1': '13', '공통수학2': '14', '수학I': '43', '수학II': '44', '확률과통계': '45', '미적분I': '44', '수학(상)': '12', '수학(하)': '12', '미적분': '65' },
-        inputs: [
-            { key: 'subjectCode', label: '과목코드', kind: 'text', maxLength: 3, placeholder: '예: 44' },
-            { key: 'grade', label: '학년', kind: 'select', options: ['1', '2', '3'].map(v => ({ value: v, label: `${v}학년` })) },
-            { key: 'semester', label: '학기', kind: 'select', options: ['1', '2'].map(v => ({ value: v, label: `${v}학기` })) },
-            { key: 'term', label: '고사', kind: 'select', options: ['중간', '기말'].map(v => ({ value: v, label: `${v}고사` })) },
-            { key: 'nChoice', label: '선택형 문항 수', kind: 'text', maxLength: 2, help: '담은 문항에서 센 값입니다. 다르면 고쳐 주세요.' },
-            { key: 'nEssay', label: '서답형 문항 수', kind: 'text', maxLength: 2 },
-        ],
+        inputs: standardInputs(['SUBJECT_CODE', 'TERM_LINE', 'N_CHOICE', 'N_ESSAY']),
     },
+    ...SCHOOL_TEMPLATES,
 ];
 
 export function findTemplate(id: unknown, admin: boolean): ExamTemplate {
@@ -61,7 +80,7 @@ export function cleanTemplateInputs(t: ExamTemplate, raw: unknown): Record<strin
         const s = v.trim();
         if (!s) continue;
         if (inp.kind === 'select') { if (inp.options?.some(o => o.value === s)) out[inp.key] = s; }
-        else if (/^[0-9A-Za-z가-힣 ]+$/.test(s)) out[inp.key] = s.slice(0, inp.maxLength ?? 20);
+        else if (/^[0-9A-Za-z가-힣 .,~·()\/-]+$/.test(s)) out[inp.key] = s.slice(0, inp.maxLength ?? 20);
     }
     return out;
 }
@@ -95,9 +114,16 @@ export function templateFields(t: ExamTemplate, inputs: Record<string, string>, 
     const blank = (v: string | undefined, pad: string) => v || pad;
     const num = (v: string | undefined) => (v && /^\d+$/.test(v) ? v : '');
     const c = num(inputs.nChoice), e = num(inputs.nEssay);
+    const out: Record<string, string> = {};
+    for (const inp of t.inputs) if (inp.key.startsWith('X_')) out[inp.key] = blank(inputs[inp.key], '  ');
     return {
+        ...out,
         SUBJECT_CODE: blank(inputs.subjectCode, '    '),
         SCHOOL_YEAR: `${schoolYearOf(now)}학년도`,
+        YEAR: String(schoolYearOf(now)),
+        GRADE: blank(inputs.grade, '  '),
+        SEMESTER: blank(inputs.semester, '  '),
+        TERM: blank(inputs.term, '    '),
         TERM_LINE: `${blank(inputs.grade, '   ')}학년 ${blank(inputs.semester, '   ')}학기 ${blank(inputs.term, '      ')}고사`,
         N_CHOICE: blank(c, '　'),
         N_ESSAY: blank(e, '　'),

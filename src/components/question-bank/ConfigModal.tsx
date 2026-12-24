@@ -86,6 +86,7 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
                     {templates.length > 1 && (
                     <div className="rd-field">
                         <label className="rd-field-label">양식</label>
+                        {templates.length <= 4 ? (
                         <div className="rd-seg">
                             {templates.map((t) => (
                                 <button key={t.id} type="button" aria-pressed={templateId === t.id} onClick={() => pickTemplate(t.id)}>
@@ -93,6 +94,11 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
                                 </button>
                             ))}
                         </div>
+                        ) : (
+                        <select aria-label="양식" className="rd-input" value={templateId} onChange={(e) => pickTemplate(e.target.value)}>
+                            {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        </select>
+                        )}
                         {template && <p className="rd-help">{template.desc}</p>}
                         {template && template.inputs.length > 0 && (
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10, marginTop: 10 }}>
@@ -105,16 +111,17 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
                                                 {inp.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                                             </select>
                                         ) : (
-                                            <input aria-label={inp.label} type="text" inputMode="numeric" className="rd-input" maxLength={inp.maxLength} placeholder={inp.placeholder}
+                                            <input aria-label={inp.label} type="text" inputMode={inp.numeric ? 'numeric' : undefined} className="rd-input" maxLength={inp.maxLength} placeholder={inp.placeholder}
                                                 value={inputs[inp.key] || ''} onChange={(e) => setInput(inp.key, e.target.value)} />
                                         )}
                                     </label>
                                 ))}
                             </div>
                         )}
-                        {template?.subjectCodes && (
+                        {template && template.inputs.length > 0 && (
                             <p className="rd-help">
-                                과목코드: {Object.entries(template.subjectCodes).map(([s, c]) => `${s} ${c}`).join(' · ')}. 비운 칸은 빈칸으로 찍혀 손으로 적을 수 있습니다.
+                                {template.subjectCodes && Object.keys(template.subjectCodes).length > 0 && <>과목코드: {Object.entries(template.subjectCodes).map(([s, c]) => `${s} ${c}`).join(' · ')}. </>}
+                                비운 칸은 빈칸으로 찍혀 손으로 적을 수 있습니다.
                             </p>
                         )}
                     </div>

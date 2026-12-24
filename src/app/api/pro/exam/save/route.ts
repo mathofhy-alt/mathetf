@@ -1,4 +1,5 @@
 import { DEFAULT_TEMPLATE_ID, findTemplate, cleanTemplateInputs, templateFields } from '@/lib/hml-v2/templates';
+import { templateFilePath } from '@/lib/hml-v2/templateFiles';
 import { withSourceLine } from '@/lib/hml-v2/sourceLine';
 import { createHash, randomUUID } from 'crypto';
 import {parseDraft} from '@/lib/questions/draft';
@@ -377,7 +378,8 @@ export async function POST(req: NextRequest) {
         const tpl = findTemplate(templateAsked, pass.admin);
         const tplInputs = cleanTemplateInputs(tpl, body?.templateInputs);
         let templatePath = path.join(process.cwd(), '수학ETF양식.hml');
-        if (tpl.id === 'whimoon') templatePath = path.join(process.cwd(), '휘문형양식.hml');   // 파일 이름을 글자 그대로 적어야 배포 묶음에 들어간다
+        const tplFile = templateFilePath(tpl.id);   // 학교 양식 — 경로는 templateFiles.ts 에 글자 그대로 적혀 있다(배포 묶음용)
+        if (tplFile && fs.existsSync(tplFile)) templatePath = tplFile;
         if (!fs.existsSync(templatePath)) templatePath = path.join(process.cwd(), '재조립양식.hml');
         if (!fs.existsSync(templatePath)) templatePath = path.join(process.cwd(), 'hml v2-test-tem.hml');
         if (!fs.existsSync(templatePath)) templatePath = path.join(process.cwd(), 'template.hml');
@@ -401,7 +403,7 @@ export async function POST(req: NextRequest) {
             date: dateStr,
             questionsPerColumn: questionsPerColumn || 2,
             extraLinesPerQuestion: lineAdded ? 1 : 0,
-            ...(tpl.inputs.length ? { fields: templateFields(tpl, tplInputs, new Date()) } : {}),
+            ...(tpl.inputs.length ? { fields: templateFields(tpl, tplInputs, new Date()) } : {}), ...(tpl.layout ? { layout: tpl.layout } : {}),
         });
 
         if (!result || result.questionCount!==ids.length) throw new Error("시험지 문항 수가 일치하지 않습니다.");

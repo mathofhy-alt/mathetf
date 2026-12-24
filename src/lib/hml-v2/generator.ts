@@ -16,7 +16,9 @@ import type { GenerateResult, DbQuestionImage, QuestionWithImages } from './type
 export function generateHmlFromTemplate(
     templateContent: string,
     questionsWithImages: QuestionWithImages[],
-    options?: { title?: string; date?: string; questionsPerColumn?: number; extraLinesPerQuestion?: number; fields?: Record<string, string> }
+    options?: { title?: string; date?: string; questionsPerColumn?: number; extraLinesPerQuestion?: number; fields?: Record<string, string>;
+        // [12/24] 학교 양식 — 지면이 기본 양식과 다를 때의 단 용량(줄)과 문항 높이 배율(단이 좁으면 문항이 길어진다)
+        layout?: { page1Lines: number; columnLines: number; lineScale?: number } }
 ): GenerateResult {
 
     console.log(`[HML-V2 Surgical Generator] Processing ${questionsWithImages.length} questions`);
@@ -306,6 +308,16 @@ export function generateHmlFromTemplate(
         }
     }
 
+    // [12/24] 단이 좁은 양식 — 상자 견본이 단 폭보다 넓으면 단 안에 들어가게 줄인다.
+    //   기본 양식의 비율(단 31041 에 상자 29320·미주 29852)을 그대로 쓴다. 넓을 때만 줄이므로 기본 양식은 그대로다.
+    const colWidth = templateColumnWidth(templateContent);
+    if (colWidth > 0) {
+        for (const role of Object.keys(boxPatterns)) {
+            const target = Math.floor(colWidth * (role === 'BOX_MIJU' ? 29852 : 29320) / 31041);
+            boxPatterns[role] = shrinkBoxPattern(boxPatterns[role], target, parser, serializer);
+        }
+    }
+
     // 1. Surgical Removal of Box Patterns from String (Before content injection)
     let cleanedTemplate = templateContent;
     for (const instId of patternsToRemove) {
@@ -382,8 +394,9 @@ export function generateHmlFromTemplate(
     // 1쪽은 제목·날짜 머리말이 자리를 먹어 2쪽 이후보다 2줄 적다.
     // 이 값이 바뀌면 한 줄의 높이도 바뀐다 — 본문 702pt ÷ 53줄 = 13.25pt/줄.
     // layout_lines(실측 줄 수)도 같은 기준으로 다시 계산해 넣었다(scratch_write_heights.py).
-    const COLUMN_LINES_PAGE1 = 51;
-    const COLUMN_LINES_DEFAULT = 53;
+    const COLUMN_LINES_PAGE1 = options?.layout?.page1Lines || 51;
+    const COLUMN_LINES_DEFAULT = options?.layout?.columnLines || 53;
+    const LINE_SCALE = options?.layout?.lineScale || 1;
     // [2026-08-31] 3 → 4. 한 쪽 46줄 가정에서 한 줄은 15.25pt 였는데
     // 51/53 으로 바뀌며 한 줄이 13.25pt 가 됐다. 줄 단위 여유값들이 그대로면
     // 물리적으로 13% 쪼그라든다. 같은 여백이 되도록 줄 수를 올린다(3×15.25 ≈ 4×13.25).
@@ -442,6 +455,8 @@ export function generateHmlFromTemplate(
         questionLineHeights.push(lines + extra);
     }
 
+
+    if (LINE_SCALE !== 1) for (let i = 0; i < questionLineHeights.length; i++) questionLineHeights[i] = Math.ceil(questionLineHeights[i] * LINE_SCALE);
 
     // Bin Packing: 단 배치 계산 (고정 N개 배치)
     const qpc = options?.questionsPerColumn || 2;
@@ -882,6 +897,11 @@ export function generateHmlFromTemplate(
             }
             const plan = layoutPlan[qIndex - 1];
             if (plan?.colBreakAfter) removeTrailingEmptyParagraphs(questionRoot);
+            // [12/24] 학교 양식 — 문항에 저장된 표(옛 상자 포함)가 단보다 넓으면 단 안으로 줄인다. 기본 양식은 건드리지 않는다.
+            if (options?.layout && colWidth > 0) {
+                const maxTable = Math.floor(colWidth * 29852 / 31041);
+                for (const t of Array.from(questionRoot.getElementsByTagName('TABLE')) as Element[]) fitTableWidth(t, maxTable);
+            }
             questionXml = Array.from(questionRoot.childNodes).map(n => serializer.serializeToString(n)).join('');
 
             // [V47] Advanced Layout: Gutter Protection (150pt + KeepTogether)
@@ -1470,6 +1490,68 @@ function repairPictureStructure(pic: Element, serializer: any) {
             }
         }
     }
+}
+
+// 본문 한 단의 폭(HWPUNIT). 못 읽으면 0.
+function templateColumnWidth(xml: string): number {
+    const num = (tag: string, key: string) => {
+        const t = xml.match(new RegExp(`<${tag}\\b[^>]*>`));
+        const v = t?.[0].match(new RegExp(`\\b${key}="(-?\\d+)"`));
+        return v ? Number(v[1]) : NaN;
+    };
+    const landscape = /<PAGEDEF\b[^>]*Landscape="1"/.test(xml);
+    const w = landscape ? num('PAGEDEF', 'Height') : num('PAGEDEF', 'Width');
+    const l = num('PAGEMARGIN', 'Left'), r = num('PAGEMARGIN', 'Right');
+    const n = num('COLDEF', 'Count') || 1, gap = num('COLDEF', 'SameGap') || 0;
+    const col = Math.floor((w - l - r - gap * (n - 1)) / n);
+    return Number.isFinite(col) && col > 0 ? col : 0;
+}
+
+// 표의 바깥 폭이 target 보다 넓으면 target 에 맞춘다.
+//   한 칸짜리 줄은 그 칸을, 세 칸짜리 줄(왼쪽 선·제목·오른쪽 선)은 양옆 칸을 줄여 제목 칸이 좁아지지 않게 한다. 그 밖은 같은 비율로.
+function fitTableWidth(table: Element, target: number): void {
+    const size = directElements(table, 'SHAPEOBJECT')[0]?.getElementsByTagName('SIZE')[0];
+    const width = Number(size?.getAttribute('Width') || 0);
+    if (!size || !width || width <= target) return;
+    const delta = width - target;
+    for (const row of directElements(table, 'ROW')) {
+        const cells = directElements(row, 'CELL');
+        const w = cells.map(c => Number(c.getAttribute('Width') || 0));
+        const sum = w.reduce((a, b) => a + b, 0);
+        if (!sum) continue;
+        const cut = delta * sum / width;   // 병합으로 줄의 합이 표 폭과 다를 때를 대비
+        if (cells.length === 3 && w[0] - cut / 2 > 300 && w[2] - cut / 2 > 300) {
+            cells[0].setAttribute('Width', String(Math.floor(w[0] - cut / 2)));
+            cells[2].setAttribute('Width', String(Math.floor(w[2] - cut / 2)));
+        } else {
+            cells.forEach((c, i) => c.setAttribute('Width', String(Math.floor(w[i] * (sum - cut) / sum))));
+        }
+    }
+    size.setAttribute('Width', String(target));
+}
+
+const BOX_TITLE_MIN = 4921;   // 기본 양식의 「<보 기>」 제목 칸 폭 — 이보다 좁으면 제목이 두 줄로 꺾인다
+
+function shrinkBoxPattern(patternXml: string, target: number, parser: any, serializer: any): string {
+    const doc = parser.parseFromString(patternXml, 'text/xml');
+    const table = doc.documentElement as Element;
+    const size = directElements(table, 'SHAPEOBJECT')[0]?.getElementsByTagName('SIZE')[0];
+    const before = Number(size?.getAttribute('Width') || 0);
+    let changed = false;
+    if (before > target) { fitTableWidth(table, target); changed = true; }
+    // 제목 칸(세 칸짜리 줄의 가운데)이 좁아져 있으면 양옆에서 덜어 되돌린다
+    for (const row of directElements(table, 'ROW')) {
+        const cells = directElements(row, 'CELL');
+        if (cells.length !== 3 || !(cells[1].textContent || '').trim()) continue;
+        const w = cells.map(c => Number(c.getAttribute('Width') || 0));
+        const need = BOX_TITLE_MIN - w[1];
+        if (need <= 0 || w[0] - need / 2 < 300 || w[2] - need / 2 < 300) continue;
+        cells[0].setAttribute('Width', String(w[0] - Math.ceil(need / 2)));
+        cells[2].setAttribute('Width', String(w[2] - Math.floor(need / 2)));
+        cells[1].setAttribute('Width', String(BOX_TITLE_MIN));
+        changed = true;
+    }
+    return changed ? serializer.serializeToString(table) : patternXml;   // 안 바꿀 때는 글자 하나도 안 건드린다
 }
 
 function isEmptyParagraph(node: Element): boolean {
