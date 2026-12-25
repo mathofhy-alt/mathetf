@@ -38,6 +38,22 @@ export function pointsLabel(q: Src, points: number | string | null | undefined):
     return MOCK.has(String(q.school || '').trim()) && Number.isInteger(p) ? `[${p}점]` : `[${p.toFixed(1)}점]`;
 }
 
+// [12/25 대표] 대학 부속·부설 학교는 「서울사대부고」「단대부고」처럼 흔히 부르는 이름으로 줄인다(출처 줄 전용 — 학교 페이지·검색의 약칭 사전과는 별개).
+const UNIV_SHORT: Record<string, string> = {
+    '서울대학교사범대학부설고등학교': '서울사대부고', '단국대학교사범대학부속고등학교': '단대부고', '단국대학교부속소프트웨어고등학교': '단대소프트웨어고',
+    '건국대학교사범대학부속고등학교': '건대부고', '고려대학교사범대학부속고등학교': '고대부고', '동국대학교사범대학부속고등학교': '동대부고',
+    '동국대학교사범대학부속가람고등학교': '동대부속가람고', '동국대학교사범대학부속영석고등학교': '동대부속영석고',
+    '한양대학교사범대학부속고등학교': '한대부고', '홍익대학교사범대학부속고등학교': '홍대부고', '홍익대학교사범대학부속여자고등학교': '홍대부여고',
+    '중앙대학교사범대학부속고등학교': '중대부고', '이화여자대학교사범대학부속이화금란고등학교': '이대부고', '인하대학교사범대학부속고등학교': '인하사대부고',
+    '상명대학교사범대학부속여자고등학교': '상명사대부여고', '용인한국외국어대학교부설고등학교': '용인외대부고',
+    '강원대학교사범대학부설고등학교': '강원사대부고', '경북대학교사범대학부설고등학교': '경북사대부고', '부산대학교사범대학부설고등학교': '부산사대부고',
+    '전남대학교사범대학부설고등학교': '전남사대부고', '전북대학교사범대학부설고등학교': '전북사대부고', '충북대학교사범대학부설고등학교': '충북사대부고',
+};
+function shortenSchool(label: string): string {
+    for (const [full, short] of Object.entries(UNIV_SHORT)) if (label.includes(full)) return label.replace(full, short);
+    return label.replace(/여자고등학교/, '여고').replace(/고등학교/, '고');
+}
+
 // 2단 시험지 한 단에 들어가는 글자 폭 어림 — 한글 2, 그 밖 1. 「[출처] 휘문고등학교 2025 1학기 중간 공통수학1 1번 [4.5점]」(57)이 넘쳤다.
 const ONE_LINE_UNITS = 52;
 const lineUnits = (t: string) => [...t].reduce((n, ch) => n + (/[\u1100-\uFFDC]/.test(ch) ? 2 : 1), 0);
@@ -45,8 +61,8 @@ const lineUnits = (t: string) => [...t].reduce((n, ch) => n + (/[\u1100-\uFFDC]/
 export function withSourceLine(contentXml: string, q: Src, opt: { source?: boolean; points?: number | string | null } = { source: true }): string {
     const pts = pointsLabel(q, opt.points);
     let src = opt.source === false ? '' : sourceLabel(q);
-    // [12/25 대표] 배점이 붙어 한 줄을 넘기면 「[4.5」/「점]」으로 갈라졌다 — 길 때만 학교 이름을 줄여 한 줄에 넣는다(휘문고등학교 → 휘문고)
-    if (src && pts && lineUnits(`${src} ${pts}`) > ONE_LINE_UNITS) src = src.replace(/여자고등학교/, '여고').replace(/고등학교/, '고');
+    // [12/25 대표] 배점이 붙어 한 줄을 넘기면 「[4.5」/「점]」으로 갈라졌다 — 길 때만 학교 이름을 줄여 한 줄에 넣는다(휘문고등학교 → 휘문고, 대학 부속·부설은 서울사대부고·단대부고 식)
+    if (src && pts && lineUnits(`${src} ${pts}`) > ONE_LINE_UNITS) src = shortenSchool(src);
     const label = [src, pts].filter(Boolean).join(' ');
     const i = contentXml.search(/<P[\s>]/);   // <PICTURE 등은 건너뛴다
     if (!label || i < 0) return contentXml;
