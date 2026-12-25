@@ -54,20 +54,28 @@ function shortenSchool(label: string): string {
     return label.replace(/외국어고등학교/, '외고').replace(/여자고등학교/, '여고').replace(/고등학교/, '고');
 }
 
-// 2단 시험지 한 단에 들어가는 글자 폭 어림 — 한글 2, 그 밖 1. 「[출처] 휘문고등학교 2025 1학기 중간 공통수학1 1번 [4.5점]」(57)이 넘쳤다.
-const ONE_LINE_UNITS = 52;
+// 2단 시험지 한 단에 들어가는 글자 폭 — 한글 2, 그 밖 1. [12/25 실측] 기본 양식에서 56 까지 한 줄, 57 부터 넘친다(가재울고·목포정명여고 문항으로 구워 확인). 글자 폭 차이를 봐서 1 남긴다.
+const ONE_LINE_UNITS = 55;
 const lineUnits = (t: string) => [...t].reduce((n, ch) => n + (/[\u1100-\uFFDC]/.test(ch) ? 2 : 1), 0);
 
-export function withSourceLine(contentXml: string, q: Src, opt: { source?: boolean; points?: number | string | null } = { source: true }): string {
+// 문항 위에 붙일 줄들 — 보통 한 줄(「[출처] … [4.5점]」). 학교 이름을 줄여도 한 줄을 넘으면 배점을 아랫줄로 통째로 내린다(두 줄).
+export function sourceLines(q: Src, opt: { source?: boolean; points?: number | string | null } = { source: true }): string[] {
     const pts = pointsLabel(q, opt.points);
     let src = opt.source === false ? '' : sourceLabel(q);
-    // [12/25 대표] 배점이 붙어 한 줄을 넘기면 「[4.5」/「점]」으로 갈라졌다 — 길 때만 학교 이름을 줄여 한 줄에 넣는다(휘문고등학교 → 휘문고, 대학 부속·부설은 서울사대부고·단대부고 식)
     if (src && pts && lineUnits(`${src} ${pts}`) > ONE_LINE_UNITS) src = shortenSchool(src);
-    const label = [src, pts].filter(Boolean).join(' ');
+    // [12/25 대표] 줄여도 넘치면 「[4.5」/「점]」으로 갈라지는 대신 배점만 다음 줄에 둔다
+    if (src && pts && lineUnits(`${src} ${pts}`) > ONE_LINE_UNITS) return [src, pts];
+    const one = [src, pts].filter(Boolean).join(' ');
+    return one ? [one] : [];
+}
+
+export function withSourceLine(contentXml: string, q: Src, opt: { source?: boolean; points?: number | string | null } = { source: true }): string {
+    const lines = sourceLines(q, opt);
+    // [12/25 대표] 배점이 붙어 한 줄을 넘기면 「[4.5」/「점]」으로 갈라졌다 — 길 때만 학교 이름을 줄이고(휘문고등학교 → 휘문고, 대학 부속·부설은 서울사대부고·단대부고 식), 그래도 넘치면 배점을 아랫줄로
     const i = contentXml.search(/<P[\s>]/);   // <PICTURE 등은 건너뛴다
-    if (!label || i < 0) return contentXml;
+    if (!lines.length || i < 0) return contentXml;
     let body = contentXml.slice(i);
     if (!/data-hml-style="QUESTION"/.test(body))
         body = body.replace(/^<P\b[^>]*>/, (tag: string) => tag.replace(/\sdata-hml-style="[^"]*"/, '').replace(/>$/, ' data-hml-style="QUESTION">'));
-    return contentXml.slice(0, i) + `<P data-hml-style="CHOICE"><TEXT><CHAR>${esc(label)}</CHAR></TEXT></P>` + body;
+    return contentXml.slice(0, i) + lines.map(l => `<P data-hml-style="CHOICE"><TEXT><CHAR>${esc(l)}</CHAR></TEXT></P>`).join('') + body;
 }

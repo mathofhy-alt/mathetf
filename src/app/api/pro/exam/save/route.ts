@@ -1,4 +1,4 @@
-import { withSourceLine } from '@/lib/hml-v2/sourceLine';
+import { withSourceLine, sourceLines } from '@/lib/hml-v2/sourceLine';
 import { createHash, randomUUID } from 'crypto';
 import {parseDraft} from '@/lib/questions/draft';
 import {stampMemberId} from '@/lib/hml-v2/member-stamp';
@@ -366,7 +366,11 @@ export async function POST(req: NextRequest) {
                 q.content_xml = q.fragment_xml;
             }
             validateQuestionXml(q.content_xml);
-            if (lineAdded) q.content_xml = withSourceLine(q.content_xml, q, { source: showSource, points: pointsById.get(q.id) });   // 원본 번호로 — 번호 덮어쓰기 전에
+            if (lineAdded) {
+                const srcOpt = { source: showSource, points: pointsById.get(q.id) };
+                q.extra_lines = Math.max(0, sourceLines(q, srcOpt).length - 1);   // 배점이 아랫줄로 내려간 문항은 한 줄 더 — 단 높이 계산에 넣는다(번호 덮어쓰기 전에 센다)
+                q.content_xml = withSourceLine(q.content_xml, q, srcOpt);
+            }   // 원본 번호로 — 번호 덮어쓰기 전에
             q.question_number = idx + 1;
         });
 

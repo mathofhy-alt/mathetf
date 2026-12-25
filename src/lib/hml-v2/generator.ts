@@ -412,7 +412,7 @@ export function generateHmlFromTemplate(
         // 다시 재려면: python scratch_measure_heights.py all 50 → scratch_write_heights.py
         const measuredLines = (qwi.question as { layout_lines?: number | null }).layout_lines;
         // [11/11] 출처 줄처럼 문항 위에 덧붙인 줄은 실측·추정에 없으므로 더한다(빼먹으면 단이 넘쳐 문항이 잘린다)
-        const extra = options?.extraLinesPerQuestion || 0;
+        const extra = (options?.extraLinesPerQuestion || 0) + (Number((qwi.question as { extra_lines?: number }).extra_lines) || 0);
         if (typeof measuredLines === 'number' && measuredLines > 0) {
             questionLineHeights.push(measuredLines + extra);
             continue;
