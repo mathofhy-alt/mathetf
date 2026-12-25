@@ -231,6 +231,20 @@ export default function QuestionBankPage() {
         fetch('/api/pro/exam/templates').then(r => r.ok ? r.json() : null).then(j => { if (alive && Array.isArray(j?.templates) && j.templates.length) setExamTemplates(j.templates); }).catch(() => {});
         return () => { alive = false; };
     }, [isAdmin]);
+    // 양식 추천용 — 검색으로 담은 문항에는 지역이 없다(검색 함수가 안 돌려준다). 설정 창을 열 때 운영자만 서버에 물어 채운다(동명이교 구분).
+    const [cartPlaces, setCartPlaces] = useState<Record<string, { region: string | null; district: string | null }>>({});
+    useEffect(() => {
+        if (!showConfigModal || !isAdmin || examTemplates.length <= 1) return;
+        const ids = cart.filter((q: any) => q.region == null && !cartPlaces[q.id]).map((q: any) => q.id);
+        if (!ids.length) return;
+        let alive = true;
+        fetch('/api/pro/exam/templates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) })
+            .then(r => r.ok ? r.json() : null)
+            .then(j => { if (alive && j?.places) setCartPlaces(p => ({ ...p, ...Object.fromEntries(ids.map((id: string) => [id, j.places[id] || { region: '', district: '' }])) })); })   // 못 찾은 것도 적어 다시 묻지 않는다
+            .catch(() => {});
+        return () => { alive = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showConfigModal, isAdmin, examTemplates.length]);
     // [10/20 대표] 운영자 전용 단원 옮기기 — 같은 과목은 바로, 다른 과목은 '이동 대기'(회차 개인DB 확인 후 apply_unit_moves.py 가 옮김)
     const [unitMoves, setUnitMoves] = useState<Record<string, { unit: string; subject: string; queued: boolean }>>({});
     const moveUnit = async (q: any, value: string) => {
@@ -2379,7 +2393,7 @@ export default function QuestionBankPage() {
                         initialShowPoints={showPoints}
                         templates={examTemplates}
                         initialTemplate={examTemplate}
-                        questions={cart}
+                        questions={examTemplates.length > 1 ? cart.map((q: any) => (q.region == null && cartPlaces[q.id] ? { ...q, ...cartPlaces[q.id] } : q)) : cart}
                         onClose={() => setShowConfigModal(false)}
                         onConfirm={handleConfigConfirm}
                         isGenerating={isGenerating}

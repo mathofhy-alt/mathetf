@@ -27,6 +27,7 @@ const SCHOOL_TEMPLATES: ExamTemplate[] = (schoolDefs as SchoolDef[]).map(d => ({
     id: d.id, name: d.name, desc: d.desc, school: d.school, region: d.region, gu: d.gu, adminOnly: true,   // 누구에게 열지는 대표가 완성품을 보고 정한다
     subjectCodes: d.subjectCodes, layout: d.layout,
     inputs: [...standardInputs(d.uses), ...d.inputs],
+    blanks: d.uses.filter(k => k.startsWith('X_') && !d.inputs.some(i => i.key === k)),
 }));
 
 export const EXAM_TEMPLATES: ExamTemplate[] = [

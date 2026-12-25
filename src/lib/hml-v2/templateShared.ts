@@ -21,6 +21,7 @@ export type ExamTemplate = {
     region?: string;
     gu?: string;
     inputs: TemplateInput[];
+    blanks?: string[];   // 양식 파일에는 있지만 입력을 받지 않는 칸(인쇄 매수·결재 등 학교 안에서만 쓰는 칸) — 빈칸으로 비운다
     subjectCodes?: Record<string, string>;   // 과목 → 과목코드(원본 시험지에서 읽은 가장 최근 값)
     layout?: { page1Lines: number; columnLines: number; lineScale?: number };   // 지면이 기본 양식과 다를 때의 단 용량
 };
@@ -57,7 +58,11 @@ export function recommendTemplate(list: ExamTemplate[], questions: { school?: st
     // 문항에 지역이 있으면 지역까지 맞는 양식만 권한다(울산 현대고 문항에 서울 현대고 양식을 권하지 않는다). 시군구는 「수원시 영통구」처럼 구까지 붙기도 해서 앞부분으로 맞춘다.
     if (top.region) {
         const here = same.filter(t => !t.region || t.region === top.region);
-        return here.find(t => !!t.gu && !!top.district && top.district.startsWith(t.gu)) || (here.length === 1 ? here[0] : null);
+        const exact = here.find(t => !!t.gu && !!top.district && top.district.startsWith(t.gu));
+        if (exact) return exact;
+        // 시군구를 둘 다 아는데 다르면 다른 학교다(남양주 다산고 양식을 이천 다산고 문항에 권하지 않는다)
+        const loose = here.filter(t => !t.gu || !top.district);
+        return loose.length === 1 && here.length === 1 ? loose[0] : null;
     }
     // 지역을 모르는 문항(예전에 담아 둔 것)은 같은 이름의 양식이 하나뿐일 때만 — 화면에 지역이 같이 보인다
     return same.length === 1 ? same[0] : null;
@@ -107,6 +112,7 @@ export function templateFields(t: ExamTemplate, inputs: Record<string, string>, 
     const num = (v: string | undefined) => (v && /^\d+$/.test(v) ? v : '');
     const c = num(inputs.nChoice), e = num(inputs.nEssay);
     const out: Record<string, string> = {};
+    for (const k of t.blanks || []) out[k] = '  ';
     for (const inp of t.inputs) if (inp.key.startsWith('X_')) out[inp.key] = blank(inputs[inp.key], '  ');
     return {
         ...out,

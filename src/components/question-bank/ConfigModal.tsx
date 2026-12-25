@@ -31,7 +31,11 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
     // 양식마다 적은 값을 따로 기억한다(양식을 바꿨다 돌아와도 남는다). 처음 고를 때는 담은 문항에서 센 값으로 채운다.
     const [inputsById, setInputsById] = useState<Record<string, Record<string, string>>>(() => {
         const t = templates.find(x => x.id === initialTemplate?.id);
-        return t ? { [t.id]: { ...templateDefaults(t, questions), ...initialTemplate!.inputs } } : {};
+        if (!t) return {};
+        const counted = templateDefaults(t, questions), kept = { ...initialTemplate!.inputs };
+        // 지난번에 적어 둔 문항 수가 지금 담은 문항 수와 안 맞으면(만들다 말고 문항을 넣고 뺀 경우) 다시 센 값을 쓴다
+        if (kept.nChoice != null && Number(kept.nChoice) + Number(kept.nEssay) !== questions.length) { delete kept.nChoice; delete kept.nEssay; }
+        return { [t.id]: { ...counted, ...kept } };
     });
     const template = templates.find(t => t.id === templateId);
     const inputs = inputsById[templateId] || {};
