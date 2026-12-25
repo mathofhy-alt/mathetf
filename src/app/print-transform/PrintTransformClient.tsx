@@ -98,8 +98,9 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
     const openRef = useRef(openFile); openRef.current = openFile;
     const busyRef = useRef(false); busyRef.current = loadingPdf || step !== 'crop';
     useEffect(() => {
-        let depth = 0;
-        const hasFile = (e: DragEvent) => Array.from(e.dataTransfer?.types || []).includes('Files');
+        let depth = 0, inner = false;   // inner: 이 화면 안에서 시작한 끌기(자른 문제 그림 등) — 브라우저에 따라 Files 로 보이므로 올리기로 받지 않는다
+        const start = () => { inner = true; }, end = () => { inner = false; };
+        const hasFile = (e: DragEvent) => !inner && Array.from(e.dataTransfer?.types || []).includes('Files');
         const enter = (e: DragEvent) => { if (!hasFile(e) || busyRef.current) return; depth++; setDragging(true); };
         const leave = (e: DragEvent) => { if (!hasFile(e)) return; depth = Math.max(0, depth - 1); if (!depth) setDragging(false); };
         const over = (e: DragEvent) => { if (!hasFile(e)) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = busyRef.current ? 'none' : 'copy'; };
@@ -114,7 +115,9 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
         };
         window.addEventListener('dragenter', enter); window.addEventListener('dragleave', leave);
         window.addEventListener('dragover', over); window.addEventListener('drop', drop);
+        window.addEventListener('dragstart', start); window.addEventListener('dragend', end);
         return () => {
+            window.removeEventListener('dragstart', start); window.removeEventListener('dragend', end);
             window.removeEventListener('dragenter', enter); window.removeEventListener('dragleave', leave);
             window.removeEventListener('dragover', over); window.removeEventListener('drop', drop);
         };

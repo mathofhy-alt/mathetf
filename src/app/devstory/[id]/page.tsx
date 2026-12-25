@@ -69,7 +69,7 @@ export default function DevStoryReadPage() {
             <div className="rd-ds-body">
                 {dsBlocks(post.body).map((b, i) => b.t === 'h' ? <h2 key={i}>{b.text}</h2>
                     : b.t === 'img' ? <img key={i} src={b.src} alt="" loading="lazy" />
-                        : b.t === 'steps' ? <ol key={i} className="rd-ds-steps">{b.items.map((s, j) => <li key={j}><span>{rich(s)}</span></li>)}</ol>
+                        : b.t === 'steps' ? <ol key={i} className="rd-ds-steps" start={b.start} style={{ counterReset: `ds ${b.start - 1}` }}>{b.items.map((s, j) => <li key={j}><span>{rich(s)}</span></li>)}</ol>
                             : <p key={i}>{rich(b.text)}</p>)}
             </div>
             {post.linkUrl && <div className="rd-ds-cta">

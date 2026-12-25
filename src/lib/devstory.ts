@@ -45,7 +45,7 @@ export function toDsPost(row: { id: string; title: string; content: string; crea
     return { id: row.id, title: row.title, created_at: row.created_at, ...p.meta, body: p.body, image, minutes: Math.max(1, Math.round(letters / 500)) };
 }
 
-export type DsBlock = { t: 'h'; text: string } | { t: 'p'; text: string } | { t: 'steps'; items: string[] } | { t: 'img'; src: string };
+export type DsBlock = { t: 'h'; text: string } | { t: 'p'; text: string } | { t: 'steps'; start: number; items: string[] } | { t: 'img'; src: string };
 // 본문 약속: 「## 」소제목 · 「1. 」로 시작하는 줄이 이어지면 번호 단계 · 그림 주소만 있는 줄은 그림 · 빈 줄로 문단 나눔
 export function dsBlocks(body: string): DsBlock[] {
     const out: DsBlock[] = [];
@@ -53,14 +53,16 @@ export function dsBlocks(body: string): DsBlock[] {
     const flush = () => { if (para.length) { out.push({ t: 'p', text: para.join('\n') }); para = []; } };
     for (const raw of body.split('\n')) {
         const line = raw.trim();
-        const step = /^\d+[.)]\s+(.*)$/.exec(line);
+        // 번호는 두 자리까지, 뒤에 또 「숫자.」가 오면 날짜(2026. 12. 20.)이므로 단계가 아니다
+        const step = /^(\d{1,2})[.)]\s+(?!\d+[.)])(.*)$/.exec(line);
         if (!line) flush();
         else if (line.startsWith('## ')) { flush(); out.push({ t: 'h', text: line.slice(3).trim() }); }
         else if (isDsImage(line)) { flush(); out.push({ t: 'img', src: line }); }
         else if (step) {
             flush();
-            const last = out[out.length - 1];
-            if (last && last.t === 'steps') last.items.push(step[1]); else out.push({ t: 'steps', items: [step[1]] });
+            // 적은 번호를 그대로 쓴다 — 단계 사이에 그림·문단이 끼어도 번호가 1 로 돌아가지 않는다
+            const n = Number(step[1]), last = out[out.length - 1];
+            if (last && last.t === 'steps' && last.start + last.items.length === n) last.items.push(step[2]); else out.push({ t: 'steps', start: n, items: [step[2]] });
         } else para.push(line);
     }
     flush();

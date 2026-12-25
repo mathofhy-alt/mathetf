@@ -51,7 +51,7 @@ const UNIV_SHORT: Record<string, string> = {
 };
 function shortenSchool(label: string): string {
     for (const [full, short] of Object.entries(UNIV_SHORT)) if (label.includes(full)) return label.replace(full, short);
-    return label.replace(/여자고등학교/, '여고').replace(/고등학교/, '고');
+    return label.replace(/외국어고등학교/, '외고').replace(/여자고등학교/, '여고').replace(/고등학교/, '고');
 }
 
 // 2단 시험지 한 단에 들어가는 글자 폭 어림 — 한글 2, 그 밖 1. 「[출처] 휘문고등학교 2025 1학기 중간 공통수학1 1번 [4.5점]」(57)이 넘쳤다.
