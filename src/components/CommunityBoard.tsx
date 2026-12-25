@@ -5,6 +5,8 @@ import type {User} from '@supabase/supabase-js';
 import {Search,X,ChevronRight,FileText,Lock,PenLine} from 'lucide-react';
 import {createClient} from '@/utils/supabase/client';
 import Header from './Header';
+import {BoardTabs} from './DevStoryBoard';
+import {DS_MARK} from '@/lib/devstory';
 type Entry={id:string;title:string;created_at:string;views:number;author_nickname?:string;answered?:boolean};
 export default function CommunityBoard({kind}:{kind:'notice'|'suggestion'}){
  const notice=kind==='notice';const localPreview=process.env.NEXT_PUBLIC_LOCAL_PREVIEW==='1';const supabase=useMemo(()=>createClient(),[]);
@@ -15,7 +17,7 @@ export default function CommunityBoard({kind}:{kind:'notice'|'suggestion'}){
   supabase.auth.getUser().then(auth=>{if(alive)setUser(auth.data.user);}).catch(()=>{if(alive)setUser(null);});
   (async()=>{try{
    let rows:Entry[]=[];
-   if(notice){const {data,error}=await supabase.from('notices').select('id,title,created_at,views').order('created_at',{ascending:false});if(error)throw error;rows=data||[];}
+   if(notice){const {data,error}=await supabase.from('notices').select('id,title,created_at,views').not('content','like',`${DS_MARK}%`).order('created_at',{ascending:false});if(error)throw error;rows=data||[];}
    else {const res=await fetch('/api/suggestions',{signal:controller.signal});const result=await res.json();if(!res.ok||!Array.isArray(result.items))throw Error();rows=result.items;}
    if(alive){setItems(rows);setState('ready');}
   }catch{if(alive)setState('error');}})();return()=>{alive=false;controller.abort();};
@@ -24,10 +26,7 @@ export default function CommunityBoard({kind}:{kind:'notice'|'suggestion'}){
  const date=(value:string)=>new Intl.DateTimeFormat('ko-KR',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Seoul'}).format(new Date(value));
  return <div className="rd rd-x rd-bd"><Header user={user}/>
   <section className="rd-wrap rd-x-top rd-bd-top">
-   <nav className="rd-bd-tabs" aria-label="게시판">
-    <Link href="/notice" aria-current={notice?'page':undefined}>공지사항</Link>
-    <Link href="/suggestion" aria-current={!notice?'page':undefined}>건의사항</Link>
-   </nav>
+   <BoardTabs current={kind}/>
    <div className="rd-bd-head">
     <div className="rd-bd-head-txt">
      <h1 className="rd-x-h1 rd-bd-h1">{notice?'수학ETF의 새로운 소식.':'함께 만드는 수학ETF.'}</h1>

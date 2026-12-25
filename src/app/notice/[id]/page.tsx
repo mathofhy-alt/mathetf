@@ -7,6 +7,7 @@ import { ArrowLeft, Clock } from 'lucide-react';
 import { useParams, useRouter } from 'next/navigation';
 import Header from '@/components/Header';
 import { User } from '@supabase/supabase-js';
+import { DS_MARK } from '@/lib/devstory';
 
 interface Notice {
     id: string;
@@ -45,6 +46,8 @@ export default function NoticeDetailPage() {
                 .eq('id', id)
                 .single();
 
+            // Dev Story 글은 제 화면에서 보여 준다
+            if (data && String(data.content || '').startsWith(DS_MARK)) { router.replace(`/devstory/${id}`); return; }
             if (data) setNotice(data);
             // [10/27 대표] 조회수는 안 보이게 — 올리지도 않는다
             const { data: { user } } = await supabase.auth.getUser();

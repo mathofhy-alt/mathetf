@@ -63,9 +63,12 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
     const [sortBy, setSortBy] = useState<'sim' | 'easy' | 'hard'>('sim');
 
     // PDF 업로드 → 렌더
-    const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
-        if (!file) return;
+        e.target.value = ''; // 같은 파일을 다시 골라도 열리게
+        if (file) void openFile(file);
+    };
+    const openFile = async (file: File) => {
         matchEpoch.current++;
         setLoadingPdf(true); setNumPages(0); setCur(0); setCrops([]); setStep('crop'); setActiveId(null); receiptRef.current = ''; appendOk.current = false;
         try {
@@ -89,6 +92,33 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
         }
         setLoadingPdf(false);
     };
+
+    // [12/25 대표] 파일을 끌어다 놓아도 올라간다 — 자르기 화면 어디에 놓아도 받는다(놓친 파일을 브라우저가 새 탭으로 여는 것도 막는다)
+    const [dragging, setDragging] = useState(false);
+    const openRef = useRef(openFile); openRef.current = openFile;
+    const busyRef = useRef(false); busyRef.current = loadingPdf || step !== 'crop';
+    useEffect(() => {
+        let depth = 0;
+        const hasFile = (e: DragEvent) => Array.from(e.dataTransfer?.types || []).includes('Files');
+        const enter = (e: DragEvent) => { if (!hasFile(e) || busyRef.current) return; depth++; setDragging(true); };
+        const leave = (e: DragEvent) => { if (!hasFile(e)) return; depth = Math.max(0, depth - 1); if (!depth) setDragging(false); };
+        const over = (e: DragEvent) => { if (!hasFile(e)) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = busyRef.current ? 'none' : 'copy'; };
+        const drop = (e: DragEvent) => {
+            if (!hasFile(e)) return;
+            e.preventDefault(); depth = 0; setDragging(false);
+            if (busyRef.current) return;
+            const files = Array.from(e.dataTransfer?.files || []);
+            const pdf = files.find(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+            if (!pdf) { alert('PDF 파일만 올릴 수 있어요. 사진(JPG)이면 PDF로 바꿔 올려 주세요.'); return; }
+            void openRef.current(pdf);
+        };
+        window.addEventListener('dragenter', enter); window.addEventListener('dragleave', leave);
+        window.addEventListener('dragover', over); window.addEventListener('drop', drop);
+        return () => {
+            window.removeEventListener('dragenter', enter); window.removeEventListener('dragleave', leave);
+            window.removeEventListener('dragover', over); window.removeEventListener('drop', drop);
+        };
+    }, []);
 
     // 현재 페이지만 캔버스에 렌더 (페이지를 빠르게 넘기면 이전 렌더 결과는 버린다)
     useEffect(() => {
@@ -288,9 +318,10 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
             <div className="rd-wrap">
             {/* ① 자르기 — 고르기로 넘어가도 지우지 않고 숨긴다(캔버스가 다시 그려지지 않아도 되게, 「원본에서 더 자르기」로 바로 돌아온다) */}
             <div hidden={step !== 'crop'}>
-                <label className="rd-tl-drop" aria-busy={loadingPdf} style={loadingPdf ? { pointerEvents: 'none', opacity: .7 } : undefined}>
+                <label className={dragging ? 'rd-tl-drop is-drag' : 'rd-tl-drop'} aria-busy={loadingPdf} style={loadingPdf ? { pointerEvents: 'none', opacity: .7 } : undefined}>
                     <span className="rd-tl-drop-icon"><Upload size={22} /></span>
-                    <span className="rd-tl-drop-text">{loadingPdf ? 'PDF 여는 중…' : numPages > 0 ? '다른 PDF 올리기' : '학교 프린트 PDF 올리기'}</span>
+                    <span className="rd-tl-drop-text">{loadingPdf ? 'PDF 여는 중…' : dragging ? '여기에 놓으면 올라갑니다' : numPages > 0 ? '다른 PDF 올리기' : '학교 프린트 PDF 올리기'}</span>
+                    {!loadingPdf && !dragging && <span className="rd-tl-drop-sub">눌러서 고르거나, 파일을 이 화면에 끌어다 놓으세요</span>}
                     <input type="file" accept="application/pdf" onChange={onFile} className="hidden" />
                 </label>
 
