@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
-import { DEFAULT_TEMPLATE_ID, templateDefaults, type ExamTemplate, searchTemplates, recommendTemplate, templatePlace } from '@/lib/hml-v2/templates';
+import { DEFAULT_TEMPLATE_ID, templateDefaults, type ExamTemplate, searchTemplates, recommendTemplate, templatePlace } from '@/lib/hml-v2/templateShared';
 
 export type TemplateChoice = { id: string; inputs: Record<string, string> };
 
@@ -110,7 +110,12 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
                                     <span style={{ flex: 'none', fontWeight: 700, color: 'var(--rd-ink)' }}>이 양식 쓰기</span>
                                 </button>
                             )}
-                            <input aria-label="학교 양식 찾기" type="search" className="rd-input" style={{ marginTop: 8 }} placeholder="학교 이름으로 양식 찾기 — 예: 경기고" value={tplQuery} onChange={(e) => setTplQuery(e.target.value)} />
+                            <input aria-label="학교 양식 찾기" type="search" className="rd-input" style={{ marginTop: 8 }} placeholder="학교 이름으로 양식 찾기 — 예: 경기고" value={tplQuery} onChange={(e) => setTplQuery(e.target.value)}
+                                onKeyDown={(e) => {   // Enter 는 시험지를 만들지 않고 맨 위 결과를 고른다(이 칸은 설정 폼 안에 있다)
+                                    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                                    e.preventDefault();
+                                    if (tplHits[0]) { pickTemplate(tplHits[0].id); setTplQuery(''); }
+                                }} />
                             {tplQuery.trim() && (
                                 <ul role="listbox" aria-label="찾은 양식" style={{ listStyle: 'none', margin: '6px 0 0', padding: 0, border: '1px solid var(--rd-line)', borderRadius: 14, overflow: 'hidden' }}>
                                     {tplHits.length === 0 && <li style={{ padding: '12px 14px', fontSize: 14, color: 'var(--rd-sub)' }}>이 이름의 학교 양식은 아직 없습니다.</li>}

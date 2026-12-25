@@ -1,5 +1,5 @@
 import { DEFAULT_TEMPLATE_ID, findTemplate, cleanTemplateInputs, templateFields } from '@/lib/hml-v2/templates';
-import { templateFilePath } from '@/lib/hml-v2/templateFiles';
+import { loadSchoolTemplateXml } from '@/lib/hml-v2/templateStore';
 import { withSourceLine } from '@/lib/hml-v2/sourceLine';
 import { createHash, randomUUID } from 'crypto';
 import {parseDraft} from '@/lib/questions/draft';
@@ -378,14 +378,22 @@ export async function POST(req: NextRequest) {
         const tpl = findTemplate(templateAsked, pass.admin);
         const tplInputs = cleanTemplateInputs(tpl, body?.templateInputs);
         let templatePath = path.join(process.cwd(), '수학ETF양식.hml');
-        const tplFile = templateFilePath(tpl.id);   // 학교 양식 — 경로는 templateFiles.ts 에 글자 그대로 적혀 있다(배포 묶음용)
-        if (tplFile && fs.existsSync(tplFile)) templatePath = tplFile;
         if (!fs.existsSync(templatePath)) templatePath = path.join(process.cwd(), '재조립양식.hml');
         if (!fs.existsSync(templatePath)) templatePath = path.join(process.cwd(), 'hml v2-test-tem.hml');
         if (!fs.existsSync(templatePath)) templatePath = path.join(process.cwd(), 'template.hml');
         if (!fs.existsSync(templatePath)) throw new Error('Template file missing');
 
-        const templateXml = fs.readFileSync(templatePath, 'utf-8');
+        // [12/25 대표] 학교 양식은 저장소에서 읽는다(templateStore.ts). 못 읽으면 여기서 멈춘다 — 저장·차감 전이다.
+        const templateXml = tpl.id === DEFAULT_TEMPLATE_ID ? fs.readFileSync(templatePath, 'utf-8') : await loadSchoolTemplateXml(admin, tpl.id);
+
+        // [12/25] 학교 양식 파일(저장소)과 그 입력 칸 정의(배포된 목록)는 따로 올라간다 — 파일에 우리가 채울 줄 모르는 자리 표시가 있으면
+        //   「{{X_…}}」 글자가 그대로 찍힌 시험지가 나오므로 만들기 전에 멈춘다(저장·차감 전).
+        const tplFields = tpl.id === DEFAULT_TEMPLATE_ID ? null : templateFields(tpl, tplInputs, new Date());
+        if (tplFields) {
+            const builtIn = new Set(['CONTENT_HERE', 'AFTER_QUESTIONS_BEGIN', 'AFTER_QUESTIONS_END', 'TITLE', 'DATE']);
+            const unknown = Array.from(new Set(Array.from(templateXml.matchAll(/\{\{([A-Z_0-9]+)\}\}/g), m => m[1]))).filter(k => !builtIn.has(k) && !(k in tplFields));
+            if (unknown.length) { console.error('[exam/save] 양식 자리 표시 불일치', tpl.id, unknown.join(',')); throw new Error('이 양식은 지금 손보는 중입니다. 잠시 뒤 다시 시도하거나 다른 양식을 골라 주세요.'); }
+        }
 
         // 4. Generate HML
         const { generateHmlFromTemplate } = await import('@/lib/hml-v2/generator');
@@ -403,7 +411,7 @@ export async function POST(req: NextRequest) {
             date: dateStr,
             questionsPerColumn: questionsPerColumn || 2,
             extraLinesPerQuestion: lineAdded ? 1 : 0,
-            ...(tpl.inputs.length ? { fields: templateFields(tpl, tplInputs, new Date()) } : {}), ...(tpl.layout ? { layout: tpl.layout } : {}),
+            ...(tplFields ? { fields: tplFields } : {}), ...(tpl.layout ? { layout: tpl.layout } : {}),
         });
 
         if (!result || result.questionCount!==ids.length) throw new Error("시험지 문항 수가 일치하지 않습니다.");

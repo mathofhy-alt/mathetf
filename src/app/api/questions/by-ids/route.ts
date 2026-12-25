@@ -25,7 +25,7 @@ const MAX_IDS = 200;
 // [12/22] 같은 함수가 세 라우트에 복사돼 있어 lib/questions/rateLimit 로 모았다. 한도(분당 40)·기억 이름은 그대로.
 const rateLimited = makeRateLimiter('__qbyids_hits', 40);
 
-const SELECT_COLS = 'id, question_number, subject, grade, school, year, semester, difficulty, key_concepts, unit, work_status, source_db_id, question_type, question_images(question_id, id, original_bin_id, format)';   // [12/22] data 는 거른 뒤 남은 그림만 따로 읽는다(fillImageData)
+const SELECT_COLS = 'id, question_number, subject, grade, school, region, district, year, semester, difficulty, key_concepts, unit, work_status, source_db_id, question_type, question_images(question_id, id, original_bin_id, format)';   // [12/22] data 는 거른 뒤 남은 그림만 따로 읽는다(fillImageData)
 
 export async function POST(req: NextRequest) {
     const denied = await memberOnly(); if (denied) return denied;   // [10/26] 비로그인 차단

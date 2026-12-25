@@ -142,7 +142,7 @@ export async function POST(req: NextRequest) {
     // [성능] 한글 원본 그림(question_images 의 base64)은 검색 응답에 싣지 않는다. (12/5 부터 카드용 캡쳐 주소는 아래 images 로 같이 싣는다 — loadCardImages)
     // BMP 등 무거운 base64가 섞이면 응답이 수 MB로 커져 검색 체감속도가 들쭉날쭉하던 원인.
     // 예전엔 카드 골격을 이 메타데이터로 먼저 띄우고 이미지는 /api/questions/images 가 청크로 따라갔다.
-    const SELECT_COLS = 'id, question_number, subject, grade, school, year, semester, difficulty, key_concepts, unit, work_status, source_db_id, question_type, is_off_curriculum';
+    const SELECT_COLS = 'id, question_number, subject, grade, school, region, district, year, semester, difficulty, key_concepts, unit, work_status, source_db_id, question_type, is_off_curriculum';
     // [12/5] typed = question_bank_typed 로 부르는가(유형·발문 열이 있는 함수). 예전엔 유형별 보기만 이 함수를 썼고 시험별은
     //   question_bank_all / question_bank_candidates 를 직접 불렀다. 그 길은 ① 함수가 안 풀려 「전체」면 12만 행을 통째로 만들고
     //   ② 발문 낱말(stmt_text)을 행마다 따로 찾아 「시험별 + 전체 + 낱말」이 8초 제한에 걸려 오류가 났다. 12/5 에 question_bank_typed 가

@@ -40,7 +40,7 @@ const TEACHER_TOUR_STEPS: TourStep[] = [
 import DuplicateCheckModal from '@/components/storage/DuplicateCheckModal';
 
 import ConfigModal, { type TemplateChoice } from '@/components/question-bank/ConfigModal';
-import { DEFAULT_TEMPLATE_ID, visibleTemplates } from '@/lib/hml-v2/templates';
+import { DEFAULT_TEMPLATE, DEFAULT_TEMPLATE_ID, type ExamTemplate } from '@/lib/hml-v2/templateShared';
 import AnswerPdfBanner from '@/components/question-bank/AnswerPdfBanner';
 import { isAnswerEntry, answerExamTitle } from '@/lib/role-cta';
 import SolutionViewerModal from '@/components/question-bank/SolutionViewerModal';
@@ -223,6 +223,14 @@ export default function QuestionBankPage() {
     const [reportQuestion, setReportQuestion] = useState<any>(null);
     const [isDbInitialized, setIsDbInitialized] = useState(false);
     const isAdmin = user?.email === 'mathofhy@naver.com';
+    // [12/25 대표] 양식 목록 — 학교 양식은 운영자 전용이라 화면 묶음에 두지 않고 운영자일 때만 서버에서 받는다(그 밖에는 기본 양식 하나).
+    const [examTemplates, setExamTemplates] = useState<ExamTemplate[]>([DEFAULT_TEMPLATE]);
+    useEffect(() => {
+        if (!isAdmin) { setExamTemplates([DEFAULT_TEMPLATE]); return; }
+        let alive = true;
+        fetch('/api/pro/exam/templates').then(r => r.ok ? r.json() : null).then(j => { if (alive && Array.isArray(j?.templates) && j.templates.length) setExamTemplates(j.templates); }).catch(() => {});
+        return () => { alive = false; };
+    }, [isAdmin]);
     // [10/20 대표] 운영자 전용 단원 옮기기 — 같은 과목은 바로, 다른 과목은 '이동 대기'(회차 개인DB 확인 후 apply_unit_moves.py 가 옮김)
     const [unitMoves, setUnitMoves] = useState<Record<string, { unit: string; subject: string; queued: boolean }>>({});
     const moveUnit = async (q: any, value: string) => {
@@ -1478,6 +1486,7 @@ export default function QuestionBankPage() {
                     : '보관함에 저장되었습니다! 아래 파일 받기 버튼을 눌러주세요.',
                 'success');
             setCart([]);
+            setExamTemplate(t => ({ id: t.id, inputs: {} }));   // 양식은 그대로 두되 칸 값(문항 수·과목코드)은 다음 시험지에서 다시 센다
             setShowSaveModal(false);
             setViewMode('search');
 
@@ -2368,7 +2377,7 @@ export default function QuestionBankPage() {
                         initialQuestionsPerColumn={questionsPerColumn}
                         initialShowSource={showSource}
                         initialShowPoints={showPoints}
-                        templates={visibleTemplates(isAdmin)}
+                        templates={examTemplates}
                         initialTemplate={examTemplate}
                         questions={cart}
                         onClose={() => setShowConfigModal(false)}
