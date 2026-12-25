@@ -21,6 +21,9 @@ export type ExamTemplate = {
     name: string;
     desc: string;
     adminOnly?: boolean;   // 누구에게 열지 정하기 전에는 운영자만
+    school?: string;   // [12/25 대표] 학교 정식 이름·지역 — 동명이교를 「광남고 · 서울 광진구」로 구분하고, 담은 문항의 학교로 양식을 추천한다
+    region?: string;
+    gu?: string;
     inputs: TemplateInput[];
     subjectCodes?: Record<string, string>;   // 과목 → 과목코드(원본 시험지에서 읽은 가장 최근 값)
     layout?: { page1Lines: number; columnLines: number; lineScale?: number };   // 지면이 기본 양식과 다를 때의 단 용량
@@ -40,9 +43,9 @@ function standardInputs(uses: string[]): TemplateInput[] {
     return out;
 }
 
-type SchoolDef = { id: string; name: string; desc: string; uses: string[]; inputs: TemplateInput[]; subjectCodes?: Record<string, string>; layout?: ExamTemplate['layout'] };
+type SchoolDef = { id: string; name: string; desc: string; school?: string; region?: string; gu?: string; uses: string[]; inputs: TemplateInput[]; subjectCodes?: Record<string, string>; layout?: ExamTemplate['layout'] };
 const SCHOOL_TEMPLATES: ExamTemplate[] = (schoolDefs as SchoolDef[]).map(d => ({
-    id: d.id, name: d.name, desc: d.desc, adminOnly: true,   // 누구에게 열지는 대표가 완성품을 보고 정한다
+    id: d.id, name: d.name, desc: d.desc, school: d.school, region: d.region, gu: d.gu, adminOnly: true,   // 누구에게 열지는 대표가 완성품을 보고 정한다
     subjectCodes: d.subjectCodes, layout: d.layout,
     inputs: [...standardInputs(d.uses), ...d.inputs],
 }));
@@ -52,7 +55,7 @@ export const DEFAULT_TEMPLATE_ID = 'mathetf';
 export const EXAM_TEMPLATES: ExamTemplate[] = [
     { id: 'mathetf', name: '수학ETF 기본', desc: '지금까지 쓰던 기본 양식입니다.', inputs: [] },
     {
-        id: 'whimoon', name: '휘문형', desc: '학교 시험지 모양(과목코드 머리말·맺음 상자)입니다.', adminOnly: true,
+        id: 'whimoon', name: '휘문형', desc: '학교 시험지 모양(과목코드 머리말·맺음 상자)입니다.', adminOnly: true, school: '휘문고등학교', region: '서울', gu: '강남구',
         // 휘문고 원본 57장 첫 쪽에서 읽은 값. 해마다 바뀌는 번호라 가장 최근 것을 적었다(2학년 과목은 2025년에 30번대 → 40번대).
         subjectCodes: { '공통수학1': '13', '공통수학2': '14', '수학I': '43', '수학II': '44', '확률과통계': '45', '미적분I': '44', '수학(상)': '12', '수학(하)': '12', '미적분': '65' },
         inputs: standardInputs(['SUBJECT_CODE', 'TERM_LINE', 'N_CHOICE', 'N_ESSAY']),
@@ -68,6 +71,36 @@ export function findTemplate(id: unknown, admin: boolean): ExamTemplate {
 
 export function visibleTemplates(admin: boolean): ExamTemplate[] {
     return EXAM_TEMPLATES.filter(t => !t.adminOnly || admin);
+}
+
+// 지역 — 「서울 강남구」. 없으면 빈 글자
+export const templatePlace = (t: ExamTemplate) => [t.region, t.gu].filter(Boolean).join(' ');
+
+// [12/25 대표] 양식 찾기 — 학교 이름(약칭·정식)과 지역으로 거른다. 띄어쓰기는 무시한다.
+export function searchTemplates(list: ExamTemplate[], query: string, limit = 8): ExamTemplate[] {
+    const words = query.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const hay = (t: ExamTemplate) => `${t.name} ${t.school || ''} ${templatePlace(t)}`.replace(/\s+/g, '');
+    const hit = list.filter(t => t.id !== DEFAULT_TEMPLATE_ID && words.every(w => hay(t).includes(w)));
+    // 이름이 검색어로 시작하는 것을 앞에
+    return hit.sort((a, b) => Number(b.name.startsWith(words[0])) - Number(a.name.startsWith(words[0])) || a.name.localeCompare(b.name, 'ko')).slice(0, limit);
+}
+
+// [12/25 대표] 담은 문항이 가장 많이 나온 학교의 양식 — 동명이교는 문항의 지역으로 가른다. 절반 이상이 그 학교일 때만 추천한다.
+export function recommendTemplate(list: ExamTemplate[], questions: { school?: string | null; region?: string | null; district?: string | null }[]): ExamTemplate | null {
+    const count = new Map<string, { n: number; school: string; region: string; district: string }>();
+    for (const q of questions) {
+        if (!q.school) continue;
+        const k = `${q.school}|${q.region || ''}|${q.district || ''}`;
+        const c = count.get(k) || { n: 0, school: q.school, region: q.region || '', district: q.district || '' };
+        c.n++; count.set(k, c);
+    }
+    const top = [...count.values()].sort((a, b) => b.n - a.n)[0];
+    if (!top || top.n * 2 < questions.length) return null;
+    const same = list.filter(t => t.school === top.school);
+    if (same.length <= 1) return same[0] || null;
+    // 문항의 시군구는 「수원시 영통구」처럼 구까지 붙기도 해서 앞부분으로 맞춘다
+    return same.find(t => t.region === top.region && !!t.gu && top.district.startsWith(t.gu)) || same.find(t => t.region === top.region) || null;
 }
 
 // 화면이 보낸 입력을 양식에 적힌 칸만, 허용된 값만 남긴다(서버에서 다시 한 번 거른다).

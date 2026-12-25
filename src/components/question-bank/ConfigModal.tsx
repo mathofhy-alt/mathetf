@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
-import { DEFAULT_TEMPLATE_ID, templateDefaults, type ExamTemplate } from '@/lib/hml-v2/templates';
+import { DEFAULT_TEMPLATE_ID, templateDefaults, type ExamTemplate, searchTemplates, recommendTemplate, templatePlace } from '@/lib/hml-v2/templates';
 
 export type TemplateChoice = { id: string; inputs: Record<string, string> };
 
@@ -18,7 +18,7 @@ interface ConfigModalProps {
     // [12/24 대표] 양식 선택 — 고를 수 있는 양식이 둘 이상일 때만 칸이 보인다
     templates?: ExamTemplate[];
     initialTemplate?: TemplateChoice;
-    questions?: { subject?: string | null; question_type?: string | null }[];
+    questions?: { subject?: string | null; question_type?: string | null; school?: string | null; region?: string | null; district?: string | null }[];
 }
 
 export default function ConfigModal({ onClose, onConfirm, isGenerating, initialTitle = '', initialQuestionsPerColumn = 2, initialShowSource = true, initialShowPoints = false, onDraftChange, templates = [], initialTemplate, questions = [] }: ConfigModalProps) {
@@ -40,6 +40,10 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
         if (t && !inputsById[id]) setInputsById(p => ({ ...p, [id]: templateDefaults(t, questions) }));
         setTemplateId(id);
     };
+    // [12/25 대표] 양식이 많으면(학교 수백 곳) 늘어놓지 않고 학교 이름으로 찾는다. 담은 문항의 학교 양식은 먼저 권한다.
+    const [tplQuery, setTplQuery] = useState('');
+    const tplHits = searchTemplates(templates, tplQuery);
+    const recommended = recommendTemplate(templates, questions);
     const setInput = (key: string, value: string) => setInputsById(p => ({ ...p, [templateId]: { ...(p[templateId] || {}), [key]: value } }));
 
     const handleSubmit = (e: React.FormEvent) => {
@@ -95,9 +99,31 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
                             ))}
                         </div>
                         ) : (
-                        <select aria-label="양식" className="rd-input" value={templateId} onChange={(e) => pickTemplate(e.target.value)}>
-                            {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                        </select>
+                        <div>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '12px 14px', borderRadius: 14, background: 'var(--rd-tint)' }}>
+                                <span style={{ minWidth: 0, fontWeight: 700 }}>{template?.name || '수학ETF 기본'}{template && templatePlace(template) && <span style={{ marginLeft: 8, fontSize: 13, fontWeight: 500, color: 'var(--rd-sub)' }}>{templatePlace(template)}</span>}</span>
+                                {templateId !== DEFAULT_TEMPLATE_ID && <button type="button" className="rd-btn rd-btn-gray" style={{ minHeight: 36, padding: '0 12px', fontSize: 13, flex: 'none' }} onClick={() => pickTemplate(DEFAULT_TEMPLATE_ID)}>기본 양식으로</button>}
+                            </div>
+                            {recommended && recommended.id !== templateId && (
+                                <button type="button" onClick={() => pickTemplate(recommended.id)} style={{ display: 'flex', width: '100%', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 8, padding: '10px 14px', border: '1px solid var(--rd-line)', borderRadius: 14, background: '#fff', font: 'inherit', fontSize: 14, textAlign: 'left', cursor: 'pointer' }}>
+                                    <span>담은 문제의 학교 양식 <b>{recommended.name}</b>{templatePlace(recommended) && <span style={{ marginLeft: 6, color: 'var(--rd-sub)' }}>{templatePlace(recommended)}</span>}</span>
+                                    <span style={{ flex: 'none', fontWeight: 700, color: 'var(--rd-ink)' }}>이 양식 쓰기</span>
+                                </button>
+                            )}
+                            <input aria-label="학교 양식 찾기" type="search" className="rd-input" style={{ marginTop: 8 }} placeholder="학교 이름으로 양식 찾기 — 예: 경기고" value={tplQuery} onChange={(e) => setTplQuery(e.target.value)} />
+                            {tplQuery.trim() && (
+                                <ul role="listbox" aria-label="찾은 양식" style={{ listStyle: 'none', margin: '6px 0 0', padding: 0, border: '1px solid var(--rd-line)', borderRadius: 14, overflow: 'hidden' }}>
+                                    {tplHits.length === 0 && <li style={{ padding: '12px 14px', fontSize: 14, color: 'var(--rd-sub)' }}>이 이름의 학교 양식은 아직 없습니다.</li>}
+                                    {tplHits.map((t, i) => (
+                                        <li key={t.id} style={i ? { borderTop: '1px solid var(--rd-line)' } : undefined}>
+                                            <button type="button" role="option" aria-selected={t.id === templateId} onClick={() => { pickTemplate(t.id); setTplQuery(''); }} style={{ display: 'flex', width: '100%', justifyContent: 'space-between', gap: 10, padding: '12px 14px', border: 0, background: t.id === templateId ? 'var(--rd-tint)' : '#fff', font: 'inherit', fontSize: 15, textAlign: 'left', cursor: 'pointer' }}>
+                                                <b>{t.name}</b><span style={{ fontSize: 13, color: 'var(--rd-sub)' }}>{templatePlace(t)}</span>
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </div>
                         )}
                         {template && <p className="rd-help">{template.desc}</p>}
                         {template && template.inputs.length > 0 && (

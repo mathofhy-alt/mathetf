@@ -3,6 +3,9 @@
   "id": "gaepo",
   "name": "개포고형",
   "desc": "개포고 시험지 모양입니다.",
+  "school": "개포고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -99,6 +102,9 @@
   "id": "kyunggi",
   "name": "경기고형",
   "desc": "경기고 시험지 모양입니다.",
+  "school": "경기고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -172,6 +178,9 @@
   "id": "kyunggi-girls",
   "name": "경기여고형",
   "desc": "경기여고 시험지 모양입니다.",
+  "school": "경기여자고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -201,6 +210,9 @@
   "id": "dankook-sw",
   "name": "단대소프트웨어고형",
   "desc": "단대소프트웨어고 시험지 모양입니다.",
+  "school": "단국대학교부속소프트웨어고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -221,6 +233,9 @@
   "id": "dankook",
   "name": "단대부고형",
   "desc": "단대부고 시험지 모양입니다.",
+  "school": "단국대학교사범대학부속고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -241,6 +256,9 @@
   "id": "sejong",
   "name": "서울세종고형",
   "desc": "서울세종고 시험지 모양입니다.",
+  "school": "서울세종고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -338,6 +356,9 @@
   "id": "sookmyung",
   "name": "숙명여고형",
   "desc": "숙명여고 시험지 모양입니다.",
+  "school": "숙명여자고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -399,6 +420,9 @@
   "id": "apgujeong",
   "name": "압구정고형",
   "desc": "압구정고 시험지 모양입니다.",
+  "school": "압구정고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -503,6 +527,9 @@
   "id": "youngdong",
   "name": "영동고형",
   "desc": "영동고 시험지 모양입니다.",
+  "school": "영동고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "TITLE"
   ],
@@ -516,6 +543,9 @@
   "id": "eunkwang",
   "name": "은광여고형",
   "desc": "은광여고 시험지 모양입니다.",
+  "school": "은광여자고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -586,6 +616,9 @@
   "id": "joongdong",
   "name": "중동고형",
   "desc": "중동고 시험지 모양입니다.",
+  "school": "중동고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -629,6 +662,9 @@
   "id": "joongsan",
   "name": "중산고형",
   "desc": "중산고 시험지 모양입니다.",
+  "school": "중산고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "SEMESTER",
@@ -688,6 +724,9 @@
   "id": "cau",
   "name": "중대부고형",
   "desc": "중대부고 시험지 모양입니다.",
+  "school": "중앙대학교사범대학부속고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -732,6 +771,9 @@
   "id": "jinseon",
   "name": "진선여고형",
   "desc": "진선여고 시험지 모양입니다.",
+  "school": "진선여자고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -773,6 +815,9 @@
   "id": "poongmoon",
   "name": "풍문고형",
   "desc": "풍문고 시험지 모양입니다.",
+  "school": "풍문고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -825,6 +870,9 @@
   "id": "hyundai",
   "name": "현대고형",
   "desc": "현대고 시험지 모양입니다.",
+  "school": "현대고등학교",
+  "region": "서울",
+  "gu": "강남구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -868,6 +916,9 @@
   "id": "garak",
   "name": "가락고형",
   "desc": "가락고 시험지 모양입니다.",
+  "school": "가락고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -938,6 +989,9 @@
   "id": "deoksu",
   "name": "덕수고형",
   "desc": "덕수고 시험지 모양입니다.",
+  "school": "덕수고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1035,6 +1089,9 @@
   "id": "munjeong",
   "name": "문정고형",
   "desc": "문정고 시험지 모양입니다.",
+  "school": "문정고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1139,6 +1196,9 @@
   "id": "munhyeon",
   "name": "문현고형",
   "desc": "문현고 시험지 모양입니다.",
+  "school": "문현고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1228,6 +1288,9 @@
   "id": "bangsan",
   "name": "방산고형",
   "desc": "방산고 시험지 모양입니다.",
+  "school": "방산고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1273,6 +1336,9 @@
   "id": "baemyung",
   "name": "배명고형",
   "desc": "배명고 시험지 모양입니다.",
+  "school": "배명고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "SEMESTER",
@@ -1330,6 +1396,9 @@
   "id": "boseong",
   "name": "보성고형",
   "desc": "보성고 시험지 모양입니다.",
+  "school": "보성고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1383,6 +1452,9 @@
   "id": "boin",
   "name": "보인고형",
   "desc": "보인고 시험지 모양입니다.",
+  "school": "보인고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1427,6 +1499,9 @@
   "id": "youngdongil",
   "name": "영동일고형",
   "desc": "영동일고 시험지 모양입니다.",
+  "school": "영동일고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1523,6 +1598,9 @@
   "id": "youngpa-girls",
   "name": "영파여고형",
   "desc": "영파여고 시험지 모양입니다.",
+  "school": "영파여자고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1567,6 +1645,9 @@
   "id": "ogeum",
   "name": "오금고형",
   "desc": "오금고 시험지 모양입니다.",
+  "school": "오금고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1603,6 +1684,9 @@
   "id": "jamsin",
   "name": "잠신고형",
   "desc": "잠신고 시험지 모양입니다.",
+  "school": "잠신고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1640,6 +1724,9 @@
   "id": "jamsil",
   "name": "잠실고형",
   "desc": "잠실고 시험지 모양입니다.",
+  "school": "잠실고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1685,6 +1772,9 @@
   "id": "jamsil-girls",
   "name": "잠실여고형",
   "desc": "잠실여고 시험지 모양입니다.",
+  "school": "잠실여자고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1744,6 +1834,9 @@
   "id": "jamil",
   "name": "잠일고형",
   "desc": "잠일고 시험지 모양입니다.",
+  "school": "잠일고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1789,6 +1882,9 @@
   "id": "jeongsin-girls",
   "name": "정신여고형",
   "desc": "정신여고 시험지 모양입니다.",
+  "school": "정신여자고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1817,6 +1913,9 @@
   "id": "changdeok-girls",
   "name": "창덕여고형",
   "desc": "창덕여고 시험지 모양입니다.",
+  "school": "창덕여자고등학교",
+  "region": "서울",
+  "gu": "송파구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1875,6 +1974,9 @@
   "id": "dongduk-girls",
   "name": "동덕여고형",
   "desc": "동덕여고 시험지 모양입니다.",
+  "school": "동덕여자고등학교",
+  "region": "서울",
+  "gu": "서초구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -1964,6 +2066,9 @@
   "id": "banpo",
   "name": "반포고형",
   "desc": "반포고 시험지 모양입니다.",
+  "school": "반포고등학교",
+  "region": "서울",
+  "gu": "서초구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -2016,6 +2121,9 @@
   "id": "sangmun",
   "name": "상문고형",
   "desc": "상문고 시험지 모양입니다.",
+  "school": "상문고등학교",
+  "region": "서울",
+  "gu": "서초구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -2095,6 +2203,9 @@
   "id": "seomun-girls",
   "name": "서문여고형",
   "desc": "서문여고 시험지 모양입니다.",
+  "school": "서문여자고등학교",
+  "region": "서울",
+  "gu": "서초구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -2140,6 +2251,9 @@
   "id": "seoul",
   "name": "서울고형",
   "desc": "서울고 시험지 모양입니다.",
+  "school": "서울고등학교",
+  "region": "서울",
+  "gu": "서초구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -2229,6 +2343,9 @@
   "id": "seocho",
   "name": "서초고형",
   "desc": "서초고 시험지 모양입니다.",
+  "school": "서초고등학교",
+  "region": "서울",
+  "gu": "서초구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -2326,6 +2443,9 @@
   "id": "sehwa",
   "name": "세화고형",
   "desc": "세화고 시험지 모양입니다.",
+  "school": "세화고등학교",
+  "region": "서울",
+  "gu": "서초구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -2363,6 +2483,9 @@
   "id": "sehwa-girls",
   "name": "세화여고형",
   "desc": "세화여고 시험지 모양입니다.",
+  "school": "세화여자고등학교",
+  "region": "서울",
+  "gu": "서초구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -2467,6 +2590,9 @@
   "id": "yangjae",
   "name": "양재고형",
   "desc": "양재고 시험지 모양입니다.",
+  "school": "양재고등학교",
+  "region": "서울",
+  "gu": "서초구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -2557,6 +2683,9 @@
   "id": "eonnam",
   "name": "언남고형",
   "desc": "언남고 시험지 모양입니다.",
+  "school": "언남고등학교",
+  "region": "서울",
+  "gu": "서초구",
   "uses": [
    "GRADE",
    "N_CHOICE",
@@ -2638,6 +2767,9 @@
   "id": "cheongdam",
   "name": "청담고형",
   "desc": "청담고 시험지 모양입니다.",
+  "school": "청담고등학교",
+  "region": "서울",
+  "gu": "서초구",
   "uses": [
    "GRADE",
    "N_CHOICE",
