@@ -62,7 +62,8 @@ const lineUnits = (t: string) => [...t].reduce((n, ch) => n + (/[\u1100-\uFFDC]/
 export function sourceLines(q: Src, opt: { source?: boolean; points?: number | string | null } = { source: true }): string[] {
     const pts = pointsLabel(q, opt.points);
     let src = opt.source === false ? '' : sourceLabel(q);
-    if (src && pts && lineUnits(`${src} ${pts}`) > ONE_LINE_UNITS) src = shortenSchool(src);
+    // 배점 없이 출처만 켠 줄도 넘치면 줄인다(12/25 대표) — 「목포정명여자고등학교 … 3 / 번」으로 갈라졌다
+    if (src && lineUnits([src, pts].filter(Boolean).join(' ')) > ONE_LINE_UNITS) src = shortenSchool(src);
     // [12/25 대표] 줄여도 넘치면 「[4.5」/「점]」으로 갈라지는 대신 배점만 다음 줄에 둔다
     if (src && pts && lineUnits(`${src} ${pts}`) > ONE_LINE_UNITS) return [src, pts];
     const one = [src, pts].filter(Boolean).join(' ');
