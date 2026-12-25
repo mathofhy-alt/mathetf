@@ -384,7 +384,12 @@ export default function PrintTransformClient({ isLoggedIn }: { isLoggedIn: boole
                         <nav className="rd-pt-qlist" aria-label="자른 문제 고르기">
                             <p className="rd-pt-qlist-title">자른 문제</p>
                             {crops.map((c, idx) => (
-                                <button key={c.id} type="button" onClick={() => setActiveId(c.id)} aria-pressed={c.id === active?.id}
+                                <button key={c.id} type="button" aria-pressed={c.id === active?.id}
+                                    onClick={() => {   // 다른 번호를 고르면 오른쪽은 그 문제의 맨 위부터 보여 준다(목록 스크롤은 그대로)
+                                        setActiveId(c.id);
+                                        const top = document.getElementById('pt-pick')?.getBoundingClientRect().top ?? 0;
+                                        if (top < 0) window.scrollTo({ top: window.scrollY + top - 88 });
+                                    }}
                                     className={`rd-pt-qbtn${c.id === active?.id ? ' is-on' : ''}`}>
                                     <span className="rd-pt-qbtn-t">{idx + 1}번{c.reading?.unit ? ` · ${c.reading.unit}` : ''}</span>
                                     <span className={`rd-pt-qbtn-s${c.selected.length ? ' is-ok' : ''}`}>

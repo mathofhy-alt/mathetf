@@ -1806,7 +1806,9 @@ a.rd-rg-name:hover { color: var(--rd-ink); }
 .rd .rd-pt-go { min-height: 52px; font-size: 16px; }
 
 .rd .rd-pt-pick { margin-top: 8px; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: start; padding-bottom: 104px; }
-.rd .rd-pt-qlist { position: sticky; top: 88px; display: flex; flex-direction: column; gap: 10px; }
+/* [12/25 대표] 번호 목록은 오른쪽 문제와 따로 스크롤 — 자른 문제가 많으면 목록이 화면보다 길어져 아래 번호를 누르려면 오른쪽을 끝까지 내려야 했다. 아래 104px 는 고정 막대 자리 */
+.rd .rd-pt-qlist { position: sticky; top: 88px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100dvh - 88px - 104px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 2px 4px 2px 2px; margin: -2px -4px -2px -2px; }
+.rd .rd-pt-qlist > * { flex: none; }
 .rd .rd-pt-qlist-title { margin: 0 4px; font-size: 14px; font-weight: 800; color: var(--rd-sub); }
 .rd .rd-pt-qbtn { display: flex; flex-direction: column; gap: 4px; width: 100%; min-height: 64px; padding: 12px 14px; border: 0; border-radius: 16px; background: #fff; box-shadow: inset 0 0 0 1px var(--rd-line); font: inherit; text-align: left; cursor: pointer; }
 .rd .rd-pt-qbtn:hover { box-shadow: inset 0 0 0 1px #C9D1D9; }
@@ -1814,7 +1816,7 @@ a.rd-rg-name:hover { color: var(--rd-ink); }
 .rd .rd-pt-qbtn-t { font-size: 15px; font-weight: 800; color: var(--rd-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rd .rd-pt-qbtn-s { font-size: 13px; font-weight: 600; color: var(--rd-icon); }
 .rd .rd-pt-qbtn-s.is-ok { color: var(--rd-ink); font-weight: 700; }
-.rd .rd-pt-back { margin-top: 8px; min-height: 44px; }
+.rd .rd-pt-back { margin-top: 8px; min-height: 44px; position: sticky; bottom: 0; z-index: 1; }
 .rd .rd-pt-main { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .rd .rd-pt-orig { background: #fff; border-radius: 20px; box-shadow: inset 0 0 0 1px var(--rd-line); padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
 .rd .rd-pt-orig-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 14px; color: var(--rd-sub); }
@@ -1850,11 +1852,11 @@ a.rd-rg-name:hover { color: var(--rd-ink); }
   .rd .rd-pt-tray-list { flex-direction: row; overflow-x: auto; }
   .rd .rd-pt-tray-item { flex: 0 0 200px; }
   .rd .rd-pt-pick { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .rd .rd-pt-qlist { position: static; flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+  .rd .rd-pt-qlist { position: static; flex-direction: row; overflow-x: auto; overflow-y: visible; max-height: none; margin: 0; padding: 0 0 4px; }
   .rd .rd-pt-qlist-title { display: none; }
   .rd .rd-pt-qbtn { flex: 0 0 auto; width: auto; min-height: 44px; padding: 8px 12px; }
   .rd .rd-pt-qbtn-t { font-size: 14px; }
-  .rd .rd-pt-back { margin-top: 0; flex: 0 0 auto; }
+  .rd .rd-pt-back { margin-top: 0; flex: 0 0 auto; position: static; box-shadow: none; }
   .rd .rd-pt-grid { grid-template-columns: minmax(0, 1fr); }
   .rd .rd-pt-hwp { width: 100%; }
 }
