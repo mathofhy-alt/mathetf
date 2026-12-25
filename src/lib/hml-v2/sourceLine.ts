@@ -38,8 +38,16 @@ export function pointsLabel(q: Src, points: number | string | null | undefined):
     return MOCK.has(String(q.school || '').trim()) && Number.isInteger(p) ? `[${p}점]` : `[${p.toFixed(1)}점]`;
 }
 
+// 2단 시험지 한 단에 들어가는 글자 폭 어림 — 한글 2, 그 밖 1. 「[출처] 휘문고등학교 2025 1학기 중간 공통수학1 1번 [4.5점]」(57)이 넘쳤다.
+const ONE_LINE_UNITS = 52;
+const lineUnits = (t: string) => [...t].reduce((n, ch) => n + (/[\u1100-\uFFDC]/.test(ch) ? 2 : 1), 0);
+
 export function withSourceLine(contentXml: string, q: Src, opt: { source?: boolean; points?: number | string | null } = { source: true }): string {
-    const label = [opt.source === false ? '' : sourceLabel(q), pointsLabel(q, opt.points)].filter(Boolean).join(' ');
+    const pts = pointsLabel(q, opt.points);
+    let src = opt.source === false ? '' : sourceLabel(q);
+    // [12/25 대표] 배점이 붙어 한 줄을 넘기면 「[4.5」/「점]」으로 갈라졌다 — 길 때만 학교 이름을 줄여 한 줄에 넣는다(휘문고등학교 → 휘문고)
+    if (src && pts && lineUnits(`${src} ${pts}`) > ONE_LINE_UNITS) src = src.replace(/여자고등학교/, '여고').replace(/고등학교/, '고');
+    const label = [src, pts].filter(Boolean).join(' ');
     const i = contentXml.search(/<P[\s>]/);   // <PICTURE 등은 건너뛴다
     if (!label || i < 0) return contentXml;
     let body = contentXml.slice(i);
