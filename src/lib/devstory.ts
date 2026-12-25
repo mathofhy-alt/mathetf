@@ -53,8 +53,9 @@ export function dsBlocks(body: string): DsBlock[] {
     const flush = () => { if (para.length) { out.push({ t: 'p', text: para.join('\n') }); para = []; } };
     for (const raw of body.split('\n')) {
         const line = raw.trim();
-        // 번호는 두 자리까지, 뒤에 또 「숫자.」가 오면 날짜(2026. 12. 20.)이므로 단계가 아니다
-        const step = /^(\d{1,2})[.)]\s+(?!\d+[.)])(.*)$/.exec(line);
+        // 번호는 두 자리까지. 「2026. 12. 20.」「12. 25. 공개」 같은 날짜 줄은 단계가 아니다(「2. 1.5배로 확대」는 단계다 — 날짜는 「숫자.」 뒤가 빈칸이거나 줄 끝)
+        const isDate = /^\d{1,4}\.\s*\d{1,2}\.(\s*\d{1,2}\.?)?(\s|$)/.test(line);
+        const step = isDate ? null : /^(\d{1,2})[.)]\s+(.*)$/.exec(line);
         if (!line) flush();
         else if (line.startsWith('## ')) { flush(); out.push({ t: 'h', text: line.slice(3).trim() }); }
         else if (isDsImage(line)) { flush(); out.push({ t: 'img', src: line }); }
