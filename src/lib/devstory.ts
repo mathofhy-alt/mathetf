@@ -30,7 +30,8 @@ export function parseDs(content: string): { meta: DsMeta; body: string } | null 
 }
 
 // 머리말 값은 한 줄이어야 하고 주석을 닫는 글자가 들어가면 안 된다
-const one = (s: string) => s.replace(/\s*\n\s*/g, ' ').replace(/-->/g, '→').trim();
+//   DB 읽기 규칙은 머리말 안의 「draft: true」 글자로 초안을 가린다 — 요약 같은 칸에 그 글자가 들어가면 공개 글이 회원에게 안 보이므로 쌍점을 뺀다
+const one = (s: string) => s.replace(/\s*\n\s*/g, ' ').replace(/-->/g, '→').replace(/draft:(\s*true)/gi, 'draft$1').trim();
 export function buildDs(meta: DsMeta, body: string): string {
     return [DS_MARK, `category: ${meta.category}`, `topic: ${one(meta.topic)}`, `summary: ${one(meta.summary)}`,
         `link: ${one(meta.linkUrl)}`, `linkLabel: ${one(meta.linkLabel)}`, `draft: ${meta.draft ? 'true' : 'false'}`, '-->', body.trim()].join('\n');
