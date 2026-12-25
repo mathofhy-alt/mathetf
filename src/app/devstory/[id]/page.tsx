@@ -65,7 +65,7 @@ export default function DevStoryReadPage() {
             </div>
             <h1 className="rd-bd-title">{post.title}</h1>
             <p className="rd-bd-meta"><span>{dsDate(post.created_at)}</span><span>읽는 데 {post.minutes}분</span></p>
-            {post.summary && <div className="rd-ds-summary"><b>한 줄 요약</b>{post.summary}</div>}
+            {post.summary && <div className="rd-ds-summary">{post.summary}</div>}
             <div className="rd-ds-body">
                 {dsBlocks(post.body).map((b, i) => b.t === 'h' ? <h2 key={i}>{b.text}</h2>
                     : b.t === 'img' ? <img key={i} src={b.src} alt="" loading="lazy" />
