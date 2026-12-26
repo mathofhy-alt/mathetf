@@ -49,7 +49,7 @@ const FAQ = [
     },
     {
         q: '비용이 드나요?',
-        a: freeAccessLabel(),
+        get a() { return freeAccessLabel(); },   // 모듈이 뜰 때가 아니라 화면을 그릴 때 계산(자정 뒤에도 옛 문구가 남던 것)
     },
     {
         q: '모의고사나 사관학교·경찰대 문제도 있나요?',
