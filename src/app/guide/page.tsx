@@ -5,13 +5,13 @@ import { ChevronDown } from 'lucide-react';
 import Header from '@/components/Header';
 import RdAccessPolicy from '@/components/RdAccessPolicy';
 
-export const metadata: Metadata = { title: '수학 시험지 만들기 사용법·무료 범위·파일 형식 | 수학ETF', description: '기출 5문항 체험부터 범위 선택, 문항 편집, 저장과 다운로드까지. 학생의 오답 연습과 교사의 수업용 출제를 안내합니다.', alternates: { canonical: '/guide' } };
+export const metadata: Metadata = { title: '수학 시험지 만들기 사용법·무료 범위·파일 형식 | 수학ETF', description: '범위 선택, 문항 편집, 저장과 다운로드까지. 학생의 오답 연습과 교사의 수업용 출제를 안내합니다.', alternates: { canonical: '/guide' } };
 
 // 2026-10 새 디자인(.rd) — 스타일은 src/app/redesign.css 의 .rd .rd-gd-* / .rd-tc-*.
 // /guide#access, /guide#format, #student, #teacher 는 다른 화면에서 링크하므로 id 를 유지한다.
 const STEPS = [
     { no: '01', name: '찾기', title: '배운 범위를 고르세요.', body: '학교와 시험 회차, 과목과 단원을 선택하세요. 자동 출제도 선택한 자료 안에서 문항을 찾습니다. 원래 시험의 과목과 현재 문항 분류는 다를 수 있으니 단원을 함께 확인하세요.', href: '/schools', link: '학교 이름으로 찾아보기' },
-    { no: '02', name: '담기', title: '필요한 문제만 담으세요.', body: '문항 카드를 누르면 선택됩니다. 상세보기에서 수식과 그림을, 해설보기에서 풀이를 확인하세요. 담은 문항은 순서를 바꾸거나 빼면서 시험지를 다듬을 수 있습니다.', href: '/question-bank?demo=1&origin=guide', link: '편집 화면 직접 살펴보기' },
+    { no: '02', name: '담기', title: '필요한 문제만 담으세요.', body: '문항 카드를 누르면 선택됩니다. 상세보기에서 수식과 그림을, 해설보기에서 풀이를 확인하세요. 담은 문항은 순서를 바꾸거나 빼면서 시험지를 다듬을 수 있습니다.', href: '/question-bank?origin=guide', link: '편집 화면 직접 살펴보기' },
     { no: '03', name: '받기', title: '나만의 시험지로 받으세요.', body: '로그인 후 제목과 열당 문제 수를 정하고 저장하세요. 완료 화면에서 무료·시험지 1장권·시험대비권·강사 이용권 모두 PDF와 HML 파일을 받습니다. HML은 한글에서 편집하고 인쇄할 수 있고, PDF로도 저장할 수 있습니다.', href: '#format', link: '파일 형식 알아보기' },
 ];
 
@@ -32,10 +32,10 @@ export default function GuidePage() {
                 <section className="rd-wrap rd-tc-hero rd-gd-hero" aria-labelledby="guide-title">
                     <p className="rd-kicker">시험지 만들기 사용법</p>
                     <h1 id="guide-title" className="rd-tc-h1 rd-gd-h1">고르는 순간부터,<br />시험지를 받는 순간까지.</h1>
-                    <p className="rd-lead">우리 학교 시험지를 찾거나, 기출 5문항으로 먼저 체험하세요. 필요한 문항을 담아 나만의 시험지로 만들 수 있습니다.</p>
+                    <p className="rd-lead">모의고사·수능 기출은 무료로, 내신 기출은 이용권으로 고를 수 있습니다. 필요한 문항을 담아 나만의 시험지로 만들 수 있습니다.</p>
                     <p className="rd-gd-note">시험지 미리보기 1쪽은 누구나, 전체 쪽은 회원이 볼 수 있습니다. 회원은 제공 회차의 <strong>해설 없는 전체 문제 PDF</strong>를 무료로 받을 수 있고, <strong>문제+해설 원본 PDF와 HWP</strong>는 별도 구매입니다. 직접 만든 시험지는 편집용 <strong>HML</strong>로 받습니다.</p>
                     <div className="rd-tc-actions">
-                        <Link className="rd-btn rd-btn-primary" href="/question-bank?demo=1&origin=guide">기출 5문항으로 시작</Link>
+                        <Link className="rd-btn rd-btn-primary" href="/question-bank?origin=guide">시험지 만들기 시작</Link>
                         <Link className="rd-btn rd-btn-gray" href="/schools">우리 학교 기출 찾기</Link>
                     </div>
                     <div className="rd-hero-links rd-gd-video">
@@ -74,13 +74,13 @@ export default function GuidePage() {
                         <p className="rd-tc-no">학생이라면</p>
                         <h2>틀린 문제, 한 번 더.</h2>
                         <p>최근 시험지에서 ‘불러와 수정’을 누르세요. 맞힌 문제를 빼고, 다시 풀 문제만 남겨 새 시험지로 저장할 수 있습니다. 원래 시험지는 그대로 보관됩니다.</p>
-                        <Link className="rd-btn rd-btn-gray" href="/question-bank?demo=1&origin=student-guide">내 연습지 만들기</Link>
+                        <Link className="rd-btn rd-btn-gray" href="/question-bank?origin=student-guide">내 연습지 만들기</Link>
                     </article>
                     <article id="teacher">
                         <p className="rd-tc-no">교사라면</p>
                         <h2>같은 범위, 새로운 구성.</h2>
                         <p>‘같은 범위로 재출제’는 이전 문항을 제외하고 같은 자료에서 다시 고릅니다. 단원과 난이도를 조절한 뒤 새 문항을 확인하세요. 특정 문항과 닮은 문제는 편집 화면의 ‘유사’로 찾을 수 있습니다.</p>
-                        <Link className="rd-btn rd-btn-gray" href="/question-bank?demo=1&origin=teacher-guide">수업용 시험지 만들기</Link>
+                        <Link className="rd-btn rd-btn-gray" href="/question-bank?origin=teacher-guide">수업용 시험지 만들기</Link>
                     </article>
                 </section>
 
@@ -107,7 +107,7 @@ export default function GuidePage() {
                 {/* 마무리 */}
                 <section className="rd-wrap rd-finale rd-tc-finale" aria-labelledby="guide-finale">
                     <h2 id="guide-finale" className="rd-h2">기출 5문항으로<br />먼저 만들어 보세요</h2>
-                    <Link href="/question-bank?demo=1&origin=guide" className="rd-btn rd-btn-primary">기출 5문항으로 시작</Link>
+                    <Link href="/question-bank?origin=guide" className="rd-btn rd-btn-primary">시험지 만들기 시작</Link>
                 </section>
             </div>
         </div>

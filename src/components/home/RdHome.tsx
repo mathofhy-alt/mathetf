@@ -37,7 +37,7 @@ export function RdHomeHero({ onSearch, onFindFreePdf }: { onSearch: (keyword: st
             <div className="rd-hero-links">
                 <Link href="/schools">학교별로 찾기</Link>
                 <button type="button" onClick={onFindFreePdf}>무료 문제 PDF</button>
-                <Link href="/question-bank?demo=1&origin=home">시험지 만들기 체험</Link>
+                <Link href="/question-bank?origin=home">시험지 만들기</Link>
             </div>
         </section>
     );
@@ -52,7 +52,7 @@ export function RdHomeShowcase() {
                     <span className="rd-pill">20문항을 담은 검토 화면</span>
                 </div>
                 {/* [10/17] 그림을 눌러 보는 사람이 있었다(Clarity 헛클릭) → 그대로 시험지 만들기 체험으로 */}
-                <Link href="/question-bank?demo=1&origin=home_showcase" className="rd-showcase-link" aria-label="시험지 만들기 체험해 보기">
+                <Link href="/question-bank?origin=home_showcase" className="rd-showcase-link" aria-label="시험지 만들기로 가기">
                     <Image src="/home/review.webp" alt="학교 기출 20문항을 담아 검토하는 시험지 만들기 화면" width={2200} height={653} priority sizes="(max-width: 1160px) 100vw, 1048px" />
                 </Link>
             </div>
@@ -148,7 +148,7 @@ export function RdHomeFinale() {
     return (
         <section className="rd-wrap rd-finale" aria-label="시험지 만들기 시작">
             <h2 className="rd-h2">우리 학교 기출로<br />첫 시험지를 만들어 보세요</h2>
-            <Link href="/question-bank?demo=1&origin=home" className="rd-btn rd-btn-primary">지금 시작하기</Link>
+            <Link href="/question-bank?origin=home" className="rd-btn rd-btn-primary">지금 시작하기</Link>
         </section>
     );
 }

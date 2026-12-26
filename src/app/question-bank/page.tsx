@@ -1409,10 +1409,10 @@ export default function QuestionBankPage() {
       const params=new URLSearchParams(window.location.search);
       // [12/22] 예시 5문항(?demo=1)·같은 구성 연습(?blueprint=)은 문항을 바로 담을 뿐 화면의 자료 목록을 쓰지 않는다 — 목록(압축 뒤 300KB 대)을 기다리지 않고 로그인 확인 뒤 바로 보낸다.
       //   그 밖의 진입(학교·자료·모의 회차)은 아래 검색이 목록으로 범위를 거르므로 전처럼 목록이 온 뒤에 보낸다. 비로그인은 보내지 않는다(전에는 401 을 받으러 한 번 갔다).
-      const noCatalogNeeded=params.get('demo')==='1'||!!params.get('blueprint');
+      const noCatalogNeeded=!!params.get('blueprint');
       if(!draftReady||!authChecked||!user||(!isDbInitialized&&!noCatalogNeeded)||restoredDraftRef.current||entryStarted.current||params.has('resume')||!hasEntryContext(params))return;
       entryStarted.current=true;
-      const entryQuery=new URLSearchParams(params);if(entryQuery.get('demo')!=='1'&&!entryQuery.get('blueprint'))entryQuery.set('noq','1');   // [12/22] 문항은 아래 검색이 받는다
+      const entryQuery=new URLSearchParams(params);entryQuery.delete('demo');if(!entryQuery.get('blueprint'))entryQuery.set('noq','1');   // [12/22] 문항은 아래 검색이 받는다
       fetch(`/api/questions/entry?${entryQuery}`).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error);
        setSelectedDbIds(d.dbIds);setFilterState(d.filters);setFilterVersion(v=>v+1);setEntryLabel(d.label);
        if(d.demo){const wantIds:string[]=d.data.map((q:any)=>q.id);const detail=(await requestByIds({ids:wantIds})).result;
@@ -2280,7 +2280,7 @@ export default function QuestionBankPage() {
                                                 <Search size={24} className="text-[#3AADA9]" />
                                             </div>
                                             <p className="text-base font-semibold text-slate-600"><span className="hidden md:inline">왼쪽 필터 조건 설정 후 </span><span className="md:hidden">위 「필터」에서 조건을 고른 뒤 </span><span className="text-[#1B7E7A]">「조건 검색하기」</span>를 눌러주세요.</p>
-                                            {!naesinLocked && <a href="/question-bank?demo=1&origin=question-bank" className="rounded-xl border border-[#BFE5E2] bg-[#E8F6F5] px-5 py-2.5 text-sm font-bold text-[#1B7E7A]">실제 기출 5문항으로 먼저 체험하기 →</a>}
+                                            
                                             {/* [모바일] 폰에는 "왼쪽 필터"가 없다 — 시트를 여는 버튼을 바로 준다 (9/7 모바일 감사 ④) */}
                                             <button onClick={() => setShowMobileSidebar(true)} className="md:hidden mt-3 inline-flex items-center gap-2 px-5 py-3 bg-[#1B7E7A] text-white font-bold rounded-xl shadow-md active:scale-95 transition">필터 열기</button>
                                             <p className="text-sm text-slate-400">단원, 난이도, 키워드를 조합해 원하는 문제를 찾을 수 있어요.</p>
@@ -2314,7 +2314,7 @@ export default function QuestionBankPage() {
                                             ))}
                                         </div>
                                     ) : (
-                                        <div className="workbench-start"><div>{/* [12/26 대표] 내신 = 이용권 전용 — 이용권이 없으면 모의고사·사관·경찰대로 안내한다(체험 5문항은 내신이라 숨긴다) */}<h2>{naesinLocked ? '모의고사·수능 기출로' : '우리 학교 기출로'}<br/>시험지를 만들어 보세요</h2><p>{naesinLocked ? '모의고사·수능·사관·경찰대 문제는 횟수 제한 없이 무료입니다. 회차를 고르면 문항 카드가 나오고, 필요한 문항을 눌러 담아 시험지로 받아 보세요. 내신 문제와 학교 양식은 이용권으로 쓸 수 있습니다.' : '학교와 시험 회차를 고르면 그 시험의 문항 카드가 나옵니다. 필요한 문항을 눌러 담고, 시험지로 받아 보세요.'}</p><div className="workbench-start-actions"><button className="rd-btn rd-btn-primary" onClick={()=>{setStorageModalMode('db');setShowStorageModal(true);setShowMobileSidebar(false);}}>{naesinLocked ? '기출 자료 고르기' : '학교 기출 고르기'}</button>{!naesinLocked && <a className="rd-btn rd-btn-gray" href="/question-bank?demo=1&origin=question-bank">기출 5문항으로 체험</a>}</div><a href="/guide" className="rd-link">시험지 만들기 가이드</a></div><div className="workbench-empty-paper rd-qb-paper" aria-hidden="true">{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/home/paper-2.webp" alt="" width={1200} height={1052} /></div></div>
+                                        <div className="workbench-start"><div>{/* [12/26 대표] 내신 = 이용권 전용 — 이용권이 없으면 모의고사·사관·경찰대로 안내한다 */}<h2>{naesinLocked ? '모의고사·수능 기출로' : '우리 학교 기출로'}<br/>시험지를 만들어 보세요</h2><p>{naesinLocked ? '모의고사·수능·사관·경찰대 문제는 횟수 제한 없이 무료입니다. 회차를 고르면 문항 카드가 나오고, 필요한 문항을 눌러 담아 시험지로 받아 보세요. 내신 문제와 학교 양식은 이용권으로 쓸 수 있습니다.' : '학교와 시험 회차를 고르면 그 시험의 문항 카드가 나옵니다. 필요한 문항을 눌러 담고, 시험지로 받아 보세요.'}</p><div className="workbench-start-actions"><button className="rd-btn rd-btn-primary" onClick={()=>{setStorageModalMode('db');setShowStorageModal(true);setShowMobileSidebar(false);}}>{naesinLocked ? '기출 자료 고르기' : '학교 기출 고르기'}</button></div><a href="/guide" className="rd-link">시험지 만들기 가이드</a></div><div className="workbench-empty-paper rd-qb-paper" aria-hidden="true">{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/home/paper-2.webp" alt="" width={1200} height={1052} /></div></div>
                                     )}
                                 </div>
                             )}

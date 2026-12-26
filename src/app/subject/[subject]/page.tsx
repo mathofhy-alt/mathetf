@@ -98,7 +98,7 @@ export default async function SubjectHubPage({ params }: Props) {
                     <p className="rd-lead rd-ct-lead">보유 기출의 회차와 단원을 확인하고 필요한 문항만 골라 출제할 수 있습니다.</p>
                     <div className="rd-x-links rd-ct-toplinks">
                         <Link className="rd-link" href="/guide">만드는 순서·무료 범위·결과물 보기</Link>
-                        <Link className="rd-link" href="/question-bank?demo=1&origin=content">5문항 체험</Link>
+                        <Link className="rd-link" href="/question-bank?origin=content">시험지 만들기</Link>
                     </div>
 
                     <nav aria-label="과목별 기출 검색" className="rd-ct-subjnav">

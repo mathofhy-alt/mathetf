@@ -524,7 +524,7 @@ export default async function SchoolPage({ params }: Props) {
                         <div className="rd-s-actions">
                             <Link href={qbHref} className="rd-btn rd-btn-primary">{shortName || schoolName} 기출로 시험지 만들기</Link>
                             <Link href="/guide" className="rd-link">만드는 순서와 무료 범위 보기</Link>
-                            <Link href="/question-bank?demo=1&origin=content" className="rd-link">5문항 체험해 보기</Link>
+                            <Link href="/question-bank?origin=content" className="rd-link">시험지 만들기</Link>
                         </div>
                     </div>
                 </section>

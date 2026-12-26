@@ -12,7 +12,7 @@ const collections = [
   { id: 'school', number: '01', href: '/schools', title: <>우리 학교의<br/>지난 시험.</>, label: '학교별 기출', detail: '학교와 지역으로 찾아보기', english: 'THE SCHOOL ARCHIVE', color: 'forest' },
   { id: 'unit', number: '02', href: '/question-bank', title: <>하나의 단원,<br/>깊이 있게.</>, label: '단원별 출제', detail: '단원과 난이도로 문제 고르기', english: 'A STUDY IN MATHEMATICS', color: 'cream' },
   { id: 'mock', number: '03', href: '/모의고사', title: <>더 넓은<br/>수학의 세계.</>, label: '모의고사', detail: '학년과 회차별로 살펴보기', english: 'BEYOND THE CLASSROOM', color: 'clay' },
-  { id: 'make', number: '04', href: '/question-bank?demo=1&origin=home', title: <>나의 다음<br/>한 페이지.</>, label: '시험지 만들기', detail: '기출 5문항으로 시작하기', english: 'YOUR NEXT CHAPTER', color: 'lime' },
+  { id: 'make', number: '04', href: '/question-bank?origin=home', title: <>나의 다음<br/>한 페이지.</>, label: '시험지 만들기', detail: '기출 문항으로 시작하기', english: 'YOUR NEXT CHAPTER', color: 'lime' },
 ];
 
 function CoverDrawing({ type }: { type: string }) {
@@ -44,7 +44,7 @@ export default function HomeStart({ onSearch, onFindFreePdf, thisWeekUploads }: 
         <span className="launch-board-kicker">MATH ETF · PERSONAL QUESTION BANK</span>
         <div className="launch-board-message"><span className="launch-board-title">개인 DB 시험지 출제 기능</span><span className="launch-board-hello">런칭 기념 무료</span></div>
         <p>실제 학교 기출 문항을 골라 나만의 시험지를 만드세요.</p>
-        <Link className="launch-board-action" href="/question-bank?demo=1&origin=home">무료로 출제 시작 <ArrowUpRight size={16}/></Link>
+        <Link className="launch-board-action" href="/question-bank?origin=home">무료로 출제 시작 <ArrowUpRight size={16}/></Link>
       </div>
       <ThisWeekUploads week={thisWeekUploads}/>
       <p className="atelier-lead">우리 학교 기출을 찾으시나요? 학교명을 입력해 전체 시험지를 확인하세요.</p>

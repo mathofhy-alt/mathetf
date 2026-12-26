@@ -221,7 +221,7 @@ const QuestionRenderer: React.FC<QuestionRendererProps> = ({
         if (!cleanXml) return <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-5 text-center text-sm text-slate-600" data-question-unavailable="true">
             <p className="font-semibold">{loadError ? '문항 이미지를 불러오지 못했습니다.' : process.env.NEXT_PUBLIC_LOCAL_PREVIEW === '1' && process.env.NEXT_PUBLIC_REVIEW_ORIGINALS !== '1' ? '이 문항의 원본은 검토 환경에 없습니다.' : '문항 미리보기가 준비되지 않았습니다.'}</p>
             {loadError && hasRetry ? <button type="button" className="mt-3 rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold" onClick={e => { e.stopPropagation(); onRetryRef.current?.(); }}>다시 불러오기</button>
-                : process.env.NEXT_PUBLIC_LOCAL_PREVIEW === '1' && process.env.NEXT_PUBLIC_REVIEW_ORIGINALS !== '1' ? <a className="mt-3 inline-block underline underline-offset-4" href="/question-bank?demo=1&origin=question-bank" onClick={e => e.stopPropagation()}>실제 기출 5문항 보기 →</a>
+                : process.env.NEXT_PUBLIC_LOCAL_PREVIEW === '1' && process.env.NEXT_PUBLIC_REVIEW_ORIGINALS !== '1' ? <a className="mt-3 inline-block underline underline-offset-4" href="/question-bank?origin=question-bank" onClick={e => e.stopPropagation()}>실제 기출 5문항 보기 →</a>
                 : <p className="mt-2 text-xs">다른 문항을 선택해 주세요.</p>}
         </div>;
 
