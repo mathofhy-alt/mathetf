@@ -41,6 +41,7 @@ import DuplicateCheckModal from '@/components/storage/DuplicateCheckModal';
 
 import ConfigModal, { type TemplateChoice } from '@/components/question-bank/ConfigModal';
 import { DEFAULT_TEMPLATE, DEFAULT_TEMPLATE_ID, type ExamTemplate } from '@/lib/hml-v2/templateShared';
+import { isNaesin, NAESIN_LOCK_COPY } from '@/lib/questions/naesin';
 import AnswerPdfBanner from '@/components/question-bank/AnswerPdfBanner';
 import { isAnswerEntry, answerExamTitle } from '@/lib/role-cta';
 import SolutionViewerModal from '@/components/question-bank/SolutionViewerModal';
@@ -112,6 +113,9 @@ export default function QuestionBankPage() {
     const [examPdfStatus, setExamPdfStatus] = useState('');   // [11/5] 완성 창 PDF 받기 진행 문구
     const [passFrom, setPassFrom] = useState('button');   // [10/12] 결제 화면을 어디서 열었나(계측)
     // [10/8] 이용권이 있으면 한 시험지 문항 한도가 늘어난다(QB_LIMITS) — 서버도 같은 기준으로 다시 확인
+    // [12/26 대표] 내신 = 이용권 전용 — 이용권이 없으면 내신 문항은 잠긴다(서버가 그림을 안 주고, 저장도 막는다). 여기는 화면 안내.
+    const naesinLocked = !!passInfo?.naesinRule && !passInfo?.naesinOpen;
+    const needNaesinPass = (from: string) => { setPassFrom(from); setShowPass(true); logQb('qb_pass_block', `NAESIN|${from}`); };
     const MAX_CART_SIZE: number = (passInfo?.passUntil || passInfo?.admin) ? QB_LIMITS.pass.questions : QB_LIMITS.free.questions;
     const SAVED_LIMIT: number = (passInfo?.passUntil || passInfo?.admin) ? QB_LIMITS.pass.saved : SAVED_EXAM_LIMIT;   // 보관함 한도(10/8)
     const maxCartRef = useRef(MAX_CART_SIZE);   // [12/22] 진입 요청이 끝난 시점의 한도를 읽으려고(요청을 보낸 시점엔 이용권 정보가 아직 안 왔을 수 있다)
@@ -223,18 +227,18 @@ export default function QuestionBankPage() {
     const [reportQuestion, setReportQuestion] = useState<any>(null);
     const [isDbInitialized, setIsDbInitialized] = useState(false);
     const isAdmin = user?.email === 'mathofhy@naver.com';
-    // [12/25 대표] 양식 목록 — 학교 양식은 운영자 전용이라 화면 묶음에 두지 않고 운영자일 때만 서버에서 받는다(그 밖에는 기본 양식 하나).
+    // [12/25 대표] 양식 목록 — 학교가 수백 곳이라 화면 묶음에 두지 않고 서버에서 받는다. [12/26 대표] 로그인 회원 모두 보고, 만드는 것은 이용권 구매자만.
     const [examTemplates, setExamTemplates] = useState<ExamTemplate[]>([DEFAULT_TEMPLATE]);
     useEffect(() => {
-        if (!isAdmin) { setExamTemplates([DEFAULT_TEMPLATE]); return; }
+        if (!user?.id) { setExamTemplates([DEFAULT_TEMPLATE]); return; }
         let alive = true;
         fetch('/api/pro/exam/templates').then(r => r.ok ? r.json() : null).then(j => { if (alive && Array.isArray(j?.templates) && j.templates.length) setExamTemplates(j.templates); }).catch(() => {});
         return () => { alive = false; };
-    }, [isAdmin]);
-    // 양식 추천용 — 검색으로 담은 문항에는 지역이 없다(검색 함수가 안 돌려준다). 설정 창을 열 때 운영자만 서버에 물어 채운다(동명이교 구분).
+    }, [user?.id]);
+    // 양식 추천용 — 검색으로 담은 문항에는 지역이 없다(검색 함수가 안 돌려준다). 설정 창을 열 때 서버에 물어 채운다(동명이교 구분).
     const [cartPlaces, setCartPlaces] = useState<Record<string, { region: string | null; district: string | null }>>({});
     useEffect(() => {
-        if (!showConfigModal || !isAdmin || examTemplates.length <= 1) return;
+        if (!showConfigModal || examTemplates.length <= 1) return;
         const ids = cart.filter((q: any) => q.region == null && !cartPlaces[q.id]).map((q: any) => q.id);
         if (!ids.length) return;
         let alive = true;
@@ -244,7 +248,7 @@ export default function QuestionBankPage() {
             .catch(() => {});
         return () => { alive = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [showConfigModal, isAdmin, examTemplates.length]);
+    }, [showConfigModal, examTemplates.length]);
     // [10/20 대표] 운영자 전용 단원 옮기기 — 같은 과목은 바로, 다른 과목은 '이동 대기'(회차 개인DB 확인 후 apply_unit_moves.py 가 옮김)
     const [unitMoves, setUnitMoves] = useState<Record<string, { unit: string; subject: string; queued: boolean }>>({});
     const moveUnit = async (q: any, value: string) => {
@@ -1121,6 +1125,7 @@ export default function QuestionBankPage() {
     // [10/7] 버튼을 누르면 바로 담지 않고 사다리 창을 연다 — 단계별 개수 선택·문항 교체 후 담기(LadderModal)
     const [ladderTarget, setLadderTarget] = useState<any>(null);
     const addLadder = (qs: any[], summary: string) => {
+        if (naesinLocked && qs.some(isNaesin)) { needNaesinPass('naesin_ladder'); return; }   // [12/26] 내신 = 이용권 전용
         const room = MAX_CART_SIZE - cart.length;
         const add = qs.filter(q => !cartIdSet.has(q.id)).slice(0, Math.max(0, room));
         if (add.length === 0) { showToast(`장바구니가 이미 ${MAX_CART_SIZE}문제로 가득 찼습니다.`, 'info'); return; }
@@ -1134,6 +1139,7 @@ export default function QuestionBankPage() {
         if (cart.find(q => q.id === question.id)) {
             setCart(cart.filter(q => q.id !== question.id));
         } else {
+            if (naesinLocked && isNaesin(question)) { needNaesinPass('naesin_card'); return; }   // [12/26] 내신 = 이용권 전용
             if (cart.length >= MAX_CART_SIZE) {
                 showToast(`한 시험지에 최대 ${MAX_CART_SIZE}문제까지만 담을 수 있습니다.`, 'info');
                 return;
@@ -1306,6 +1312,8 @@ export default function QuestionBankPage() {
     const openFinalConfig = () => {
         if (!draftReady || !cart.length) return;
         if (!user) { setShowLoginGate(true); return; }
+        // [12/26 대표] 내신 = 이용권 전용 — 어느 길로 담겼든(자동 출제·통째 담기·이전 작업 복원) 만들기 전에 한 번 더 막는다. 서버 저장도 같은 판정으로 막는다.
+        if (naesinLocked && cart.some(isNaesin)) { showToast(`담은 문제에 내신 문제가 ${cart.filter(isNaesin).length}개 있습니다. ${NAESIN_LOCK_COPY}`, 'info'); needNaesinPass('naesin_cart'); return; }
         const params = new URLSearchParams(window.location.search);
         void fetch('/api/log/feature', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
             body: JSON.stringify({ feature: 'qb_generate_click', title: `${answerIntent ? 'v2|answer' : 'standard'}|${params.get('origin') || 'direct'}|${cart.length}|${answerSource}` }),
@@ -1476,6 +1484,22 @@ export default function QuestionBankPage() {
                 try { sessionStorage.removeItem('qb-pending-save'); } catch {}
             }
 
+            if (response.status === 402 && result.code === 'QB_NAESIN_PASS') {
+                // [12/26 대표] 내신 = 이용권 전용 — 화면에서 이미 막지만, 그 사이 이용권이 끝났거나 남은 횟수가 없는 경우
+                logQb('qb_pass_block', 'QB_NAESIN_PASS');
+                if (result.pass) setPassInfo(result.pass);
+                setShowSaveModal(false); setPassFrom('naesin_save'); setShowPass(true);
+                showToast(result.error, 'info');
+                return;
+            }
+            if (response.status === 402 && result.code === 'QB_TEMPLATE_PASS') {
+                // [12/26 대표] 학교 양식은 이용권 구매자만 — 설정 창에서 이미 막지만 그 사이 이용권이 끝난 경우
+                logQb('qb_pass_block', 'QB_TEMPLATE_PASS');
+                if (result.pass) setPassInfo(result.pass);
+                setShowSaveModal(false); setPassFrom('template'); setShowPass(true);
+                showToast(result.error, 'info');
+                return;
+            }
             if (response.status === 402 && result.code === 'QB_PASS_REQUIRED') {
                 // 무료 횟수를 다 씀 — 오류가 아니라 결제 안내. 담은 문항은 그대로 둔다.
                 logQb('qb_pass_block', 'QB_PASS_REQUIRED');   // 11/3: 무료 횟수 소진은 실패가 아님 — 따로 센다
@@ -1532,6 +1556,7 @@ export default function QuestionBankPage() {
     // [12/22] 카드(QuestionCard, React.memo)에 넘기는 함수들 — 주소를 고정해, 카드 한 장 담기·제목 입력 같은 일에 나머지 카드가 다시 그려지지 않게 한다.
     //   안의 로직은 카드가 페이지 안에 있을 때와 같다(누르는 순간 가장 최근 상태로 실행된다).
     const cardToggleCart = useStableHandler(toggleCart);
+    const cardLocked = useStableHandler(() => needNaesinPass('naesin_card'));
     const cardTogglePick = useCallback((id: string) => setSelectedReviewIds(prev => { const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next; }), []);
     const cardDragStart = useStableHandler(handleDragStart);
     const cardDragOver = useStableHandler(handleDragOver);
@@ -1644,6 +1669,7 @@ export default function QuestionBankPage() {
                                 onGetViewItems={setCurrentExamItems}
                                 cart={cart} cartIds={cartIdSet}
                                 onToggleQuestion={toggleCart}
+                                naesinLocked={naesinLocked} onNaesinLocked={() => needNaesinPass('naesin_tab')}
                                 onAddQuestions={(qs) => {
                                     const room = MAX_CART_SIZE - cart.length;
                                     const add = qs.filter(q => !cartIdSet.has(q.id)).slice(0, Math.max(0, room));
@@ -1976,7 +2002,7 @@ export default function QuestionBankPage() {
                         <header className="rd-qb-rhead sticky top-0 z-10">
                             {/* [10/7] 한 줄로 — 예전엔 제목·설명·정렬 상자가 3층이라 카드 볼 자리가 너무 적었다(사용자 지적) */}
                             <h2 title="문항을 더하거나 순서를 바꾼 뒤 저장하세요. 저장한 시험지는 PDF로 받을 수 있습니다.">시험지 문항 검토 <small>{cart.length}문항</small></h2>
-                            {passLine(passInfo, true) && <button type="button" className={`rd-qb-passline ${passInfo && !passInfo.unlimited && passInfo.freeLeft <= 0 ? 'is-out' : ''}`} onClick={() => { setPassFrom('save_modal'); setShowPass(true); }}>{passLine(passInfo, true)}</button>}
+                            {passLine(passInfo, true) && <button type="button" className={`rd-qb-passline ${passInfo && !passInfo.unlimited && passInfo.freeLeft <= 0 && (!passInfo.naesinRule || passInfo.legacyFree) ? 'is-out' : ''}`} onClick={() => { setPassFrom('save_modal'); setShowPass(true); }}>{passLine(passInfo, true)}</button>}
                             <div className="rd-qb-ractions">
                                     <button
                                         onClick={() => { setViewMode('search'); setStorageModalMode('db'); setShowStorageModal(true); }}
@@ -2184,6 +2210,8 @@ export default function QuestionBankPage() {
                                         onSolution={cardSolution}
                                         onRetryImages={cardRetryImages}
                                         onMoveInCart={cardMoveInCart}
+                                        locked={naesinLocked && isNaesin(q)}
+                                        onLocked={cardLocked}
                                     />
                                     )}
                                     </Fragment>
@@ -2352,7 +2380,7 @@ export default function QuestionBankPage() {
                             <div className="rd-qb-bar-in">
                                 <span className="rd-qb-bar-info">
                                     <span className="rd-qb-bar-count">{cart.length}문항 담음</span>
-                                    {passLine(passInfo, true) && <button type="button" className={`rd-qb-bar-pass ${passInfo && !passInfo.unlimited && passInfo.freeLeft <= 0 ? 'is-out' : ''}`} onClick={() => { setPassFrom('cart_bar'); setShowPass(true); }}>{passLine(passInfo, true)}</button>}
+                                    {passLine(passInfo, true) && <button type="button" className={`rd-qb-bar-pass ${passInfo && !passInfo.unlimited && passInfo.freeLeft <= 0 && (!passInfo.naesinRule || passInfo.legacyFree) ? 'is-out' : ''}`} onClick={() => { setPassFrom('cart_bar'); setShowPass(true); }}>{passLine(passInfo, true)}</button>}
                                 </span>
                                 <span className="rd-qb-bar-nums" aria-hidden="true">{cart.slice(-6).map((q: any, i: number) => <span key={q.id || i}>{q.question_number ? `${q.question_number}번` : i + 1}</span>)}</span>
                                 <button type="button" onClick={handleGenerate} disabled={isGenerating} className="rd-qb-bar-go">시험지 만들기</button>
@@ -2397,6 +2425,8 @@ export default function QuestionBankPage() {
                         onClose={() => setShowConfigModal(false)}
                         onConfirm={handleConfigConfirm}
                         isGenerating={isGenerating}
+                        schoolPass={!passInfo ? undefined : (passInfo.passUntil || passInfo.admin) ? 'teacher' : passInfo.examLeft > 0 ? 'exam' : passInfo.sheetLeft > 0 ? 'sheet' : null}
+                        onNeedPass={() => { setPassFrom('template'); setShowPass(true); }}
                     />
                 )}
 
@@ -2409,7 +2439,7 @@ export default function QuestionBankPage() {
                     />
                 )}
 
-                {ladderTarget && <LadderModal target={ladderTarget} cartIds={cartIdSet} onClose={() => setLadderTarget(null)} onAdd={addLadder} />}
+                {ladderTarget && <LadderModal target={ladderTarget} cartIds={cartIdSet} onClose={() => setLadderTarget(null)} onAdd={addLadder} naesinLocked={naesinLocked} onNeedPass={() => needNaesinPass('naesin_ladder')} />}
                 {showPass && user && <PassModal context="exam" user={user} info={passInfo} from={passFrom} onClose={() => setShowPass(false)} onPaid={() => { setShowPass(false); void loadPass(); showToast('이용권이 시작되었습니다. 다시 저장을 눌러 주세요.', 'success'); }} />}
                 {/* [10/11] AI 시험지 도우미 — 오른쪽 아래 캐릭터. 한 번 열면 닫아도 대화를 남긴다(숨기기만) */}
                 <QbBuddy open={showChatModal} mood={buddyMood} onToggle={() => { setChatMounted(true); setShowChatModal(v => !v); }} />
@@ -2492,6 +2522,7 @@ export default function QuestionBankPage() {
                         }
                         onReplace={viewMode === 'review' ? handleSimilarReplace : undefined}
                         onViewSolution={(q: any) => setSolutionTarget(q)}
+                        naesinLocked={naesinLocked} onNeedPass={() => needNaesinPass('naesin_similar')}
                     />
                 )}
 

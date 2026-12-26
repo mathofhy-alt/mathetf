@@ -24,7 +24,8 @@ export function answerUsage(p: PassInfo | null): { label: string; notice: string
         label: p.passUntil ? '강사 이용권 사용' : '저장 횟수 제한 없음',
         notice: p.passUntil ? '강사 이용권으로 저장합니다. 무료 횟수는 사용하지 않습니다.' : '저장 횟수 제한 없이 이용할 수 있습니다.',
     };
-    if (p.freeExamLeft > 0) return {
+    const weekly = !p.naesinRule || !!p.legacyFree;   // [12/26 대표] 내신 = 이용권 전용이 켜지면 주 무료 횟수가 없다
+    if (weekly && p.freeExamLeft > 0) return {
         label: `주 ${FREE_TRIAL.exam}회`,
         notice: `이번 주 무료 ${p.freeExamLeft}회 남음 중 저장 시 1회를 사용합니다.`,
     };
@@ -34,12 +35,13 @@ export function answerUsage(p: PassInfo | null): { label: string; notice: string
     if (p.sheetLeft > 0) return {
         label: '시험지 1장권 사용', notice: `시험지 1장권 ${p.sheetLeft}장 남음 중 저장 시 1장을 사용합니다.`,
     };
+    if (!weekly) return { label: '내신은 이용권', notice: '모의고사·사관·경찰대만 담은 시험지는 무료로 저장합니다. 내신 문제가 들어가면 이용권이 필요합니다.' };
     return { label: '이용권 필요', notice: '이번 주 무료 횟수를 모두 사용했습니다. 저장하려면 이용권이 필요합니다.' };
 }
 
 export function answerLinkLabel(p: PassInfo | null): string {
     const usage = answerUsage(p);
-    const free = !!p && !p.unlimited && !p.passUntil && !p.admin && p.freeExamLeft > 0;
+    const free = !!p && !p.unlimited && !p.passUntil && !p.admin && p.freeExamLeft > 0 && (!p.naesinRule || !!p.legacyFree);
     return `${free ? '무료로 ' : ''}정답·해설 PDF 만들기 (${usage.label})`;
 }
 

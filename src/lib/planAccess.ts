@@ -6,7 +6,7 @@
 import { FREE_TRIAL, PASS_EXAM, PASS_ONCE, PASS_SHEET } from './qbPassConfig';
 
 export type UseKind = 'exam' | 'bundle' | 'predict';   // 기존 bundle 기록은 프린트로 유지
-export type PlanCharge = 'free' | 'exam' | 'once' | 'sheet';
+export type PlanCharge = 'free' | 'exam' | 'once' | 'sheet' | 'open';   // open = [12/26] 모의고사·사관·경찰대만 담은 시험지(횟수 제한 없는 무료)
 export type PlanUse = { feature: string; title?: string | null; created_at: string; qb_sheet_purchase_id?: string | null; qb_once_purchase_id?: string | null; qb_exam_purchase_id?: string | null };
 export type PlanBuy = { id?: string; item_type: string; created_at: string; plan_starts_at?: string | null; plan_ends_at?: string | null };
 export type Access = { sheetLeft: number; sheetExpiresAt: string | null; freeExamLeft: number; freeBundleLeft: number; freePredictLeft: number; predictDayLeft: number; predictWeekLeft: number; examUntil: string | null; examStart: string | null; examGranted: number; examLeft: number; onceLeft: number; onceTotal: number };

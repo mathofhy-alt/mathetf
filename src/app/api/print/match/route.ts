@@ -90,7 +90,7 @@ async function previewCards(admin: ReturnType<typeof createAdminClient>, ids: st
     try {
         const [{ data, error }, images] = await Promise.all([
             within(admin.from('questions').select('id, content_xml, work_status, source_db_id').in('id', ids).in('work_status', ['sorted', 'private']), ms, '카드 본문'),
-            within(loadCardImages(admin, ids, { withSolutions: false, preview: true }), ms, '카드 그림'),
+            within(loadCardImages(admin, ids, { withSolutions: false, preview: true, naesinOpen: true }), ms, '카드 그림'),
         ]);
         if (error) throw error;
         const content: Record<string, string> = {};

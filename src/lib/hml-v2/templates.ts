@@ -24,7 +24,7 @@ function standardInputs(uses: string[]): TemplateInput[] {
 
 type SchoolDef = { id: string; name: string; desc: string; school?: string; region?: string; gu?: string; uses: string[]; inputs: TemplateInput[]; subjectCodes?: Record<string, string>; layout?: ExamTemplate['layout'] };
 const SCHOOL_TEMPLATES: ExamTemplate[] = (schoolDefs as SchoolDef[]).map(d => ({
-    id: d.id, name: d.name, desc: d.desc, school: d.school, region: d.region, gu: d.gu, adminOnly: true,   // 누구에게 열지는 대표가 완성품을 보고 정한다
+    id: d.id, name: d.name, desc: d.desc, school: d.school, region: d.region, gu: d.gu, paidOnly: true,   // [12/26 대표] 이용권 구매자만
     subjectCodes: d.subjectCodes, layout: d.layout,
     inputs: [...standardInputs(d.uses), ...d.inputs],
     blanks: d.uses.filter(k => k.startsWith('X_') && !d.inputs.some(i => i.key === k)),
@@ -33,7 +33,7 @@ const SCHOOL_TEMPLATES: ExamTemplate[] = (schoolDefs as SchoolDef[]).map(d => ({
 export const EXAM_TEMPLATES: ExamTemplate[] = [
     DEFAULT_TEMPLATE,
     {
-        id: 'whimoon', name: '휘문형', desc: '학교 시험지 모양(과목코드 머리말·맺음 상자)입니다.', adminOnly: true, school: '휘문고등학교', region: '서울', gu: '강남구',
+        id: 'whimoon', name: '휘문형', desc: '학교 시험지 모양(과목코드 머리말·맺음 상자)입니다.', paidOnly: true, school: '휘문고등학교', region: '서울', gu: '강남구',
         // 휘문고 원본 57장 첫 쪽에서 읽은 값. 해마다 바뀌는 번호라 가장 최근 것을 적었다(2학년 과목은 2025년에 30번대 → 40번대).
         subjectCodes: { '공통수학1': '13', '공통수학2': '14', '수학I': '43', '수학II': '44', '확률과통계': '45', '미적분I': '44', '수학(상)': '12', '수학(하)': '12', '미적분': '65' },
         inputs: standardInputs(['SUBJECT_CODE', 'TERM_LINE', 'N_CHOICE', 'N_ESSAY']),
@@ -41,12 +41,7 @@ export const EXAM_TEMPLATES: ExamTemplate[] = [
     ...SCHOOL_TEMPLATES,
 ];
 
-export function findTemplate(id: unknown, admin: boolean): ExamTemplate {
-    const t = EXAM_TEMPLATES.find(x => x.id === id);
-    if (!t || (t.adminOnly && !admin)) return EXAM_TEMPLATES[0];
-    return t;
-}
-
-export function visibleTemplates(admin: boolean): ExamTemplate[] {
-    return EXAM_TEMPLATES.filter(t => !t.adminOnly || admin);
+// 없는 id 는 기본 양식. 이용권 확인은 부르는 쪽(save)이 paidOnly 를 보고 한다.
+export function findTemplate(id: unknown): ExamTemplate {
+    return EXAM_TEMPLATES.find(x => x.id === id) || EXAM_TEMPLATES[0];
 }

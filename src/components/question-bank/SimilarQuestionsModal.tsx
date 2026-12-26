@@ -5,6 +5,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Loader2, Plus, Check } from 'lucide-react';
 import { DEFAULT_SIMILAR_BASIS, fetchSimilarImages, fetchSimilarMeta, logSimilarOpen } from '@/lib/similarPrefetch';
 import QuestionRenderer from '@/components/QuestionRenderer';
+import NaesinLock from './NaesinLock';
+import { isNaesin } from '@/lib/questions/naesin';
 
 interface SimilarQuestionsModalProps {
     onClose: () => void;
@@ -38,7 +40,7 @@ function sourceLine(q: any): string {
     return q.question_number ? `${head} · ${q.question_number}번` : head;
 }
 
-export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onToggleCart, onReplace, onViewSolution }: SimilarQuestionsModalProps) {
+export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onToggleCart, onReplace, onViewSolution, naesinLocked, onNeedPass }: SimilarQuestionsModalProps & { naesinLocked?: boolean; onNeedPass?: () => void }) {   // [12/26 대표] 내신 = 이용권 전용: 잠긴 결과는 출처만 보이고, 누르면 이용권 창
     const [questions, setQuestions] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -312,14 +314,14 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                                                 <div style={{ display: 'flex', gap: 6, flex: 'none' }}>
                                                     {onReplace && (
                                                         <button
-                                                            onClick={() => onReplace(baseQuestion, q)}
+                                                            onClick={() => naesinLocked && isNaesin(q) ? onNeedPass?.() : onReplace(baseQuestion, q)}
                                                             className="rd-btn rd-btn-gray rd-btn-sm"
                                                         >
                                                             교체
                                                         </button>
                                                     )}
                                                     <button
-                                                        onClick={() => onToggleCart(q)}
+                                                        onClick={() => naesinLocked && isNaesin(q) && !inCart ? onNeedPass?.() : onToggleCart(q)}
                                                         className={`rd-btn rd-btn-sm rd-btn-tint${inCart ? ' rd-btn-on' : ''}`}
                                                     >
                                                         {inCart ? (
@@ -342,7 +344,7 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
 
                                             {/* Question Content */}
                                             <div style={{ padding: 16, flex: 1, overflow: 'hidden', background: '#fff' }}>
-                                                {q.question_images === null ? (
+                                                {naesinLocked && isNaesin(q) ? <NaesinLock small onClick={onNeedPass} /> : q.question_images === null ? (
                                                     <div className="animate-pulse" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                                                         <div style={{ height: 14, width: '75%', borderRadius: 8, background: 'var(--rd-panel)' }} />
                                                         <div style={{ height: 14, width: '100%', borderRadius: 8, background: 'var(--rd-panel)' }} />
@@ -362,7 +364,7 @@ export default function SimilarQuestionsModal({ onClose, baseQuestion, cart, onT
                                             {onViewSolution && (
                                                 <div style={{ padding: '10px 12px', borderTop: '1px solid var(--rd-line)', display: 'flex', justifyContent: 'flex-end' }}>
                                                     <button
-                                                        onClick={() => onViewSolution(q)}
+                                                        onClick={() => naesinLocked && isNaesin(q) ? onNeedPass?.() : onViewSolution(q)}
                                                         className="rd-btn rd-btn-gray rd-btn-sm"
                                                         style={{ minHeight: 36 }}
                                                     >

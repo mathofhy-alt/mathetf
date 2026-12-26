@@ -10,7 +10,8 @@ import PointsPicker from '@/components/PointsPicker';
 import { createClient } from '@/utils/supabase/client';
 import { REPORT_REWARD_LABEL, REPORT_REWARD_POINTS } from '@/lib/report-reward';
 
-export type PassInfo = { sheetLeft: number; sheetExpiresAt: string | null; unlimited: boolean; paywall?: boolean; admin?: boolean; passUntil: string | null; freeLeft: number; freeExamLeft: number; freeBundleLeft: number; freePredictLeft: number; predictDayLeft: number; predictWeekLeft: number; examUntil: string | null; examLeft: number; onceLeft: number; viewers?: number | null };
+export type PassInfo = { sheetLeft: number; sheetExpiresAt: string | null; unlimited: boolean; paywall?: boolean; admin?: boolean; passUntil: string | null; freeLeft: number; freeExamLeft: number; freeBundleLeft: number; freePredictLeft: number; predictDayLeft: number; predictWeekLeft: number; examUntil: string | null; examLeft: number; onceLeft: number; viewers?: number | null;
+    naesinRule?: boolean; naesinOpen?: boolean; legacyFree?: boolean };   // [12/26] 내신 = 이용권 전용(lib/qbPass PassStatus)
 
 // [12/22] passLine 본체는 src/lib/qbPassLine.ts 로 옮김(문구는 그대로). 여기서는 옛 import 가 깨지지 않게 다시 내보내기만 한다.
 //   첫 화면이 이 한 줄 때문에 결제 창 묶음(payments/client·PointsPicker·RefundPolicyModal)을 같이 끌어오지 않게 하려는 준비다.
@@ -65,17 +66,21 @@ export default function PassModal({ user, info, onClose, onPaid, from = 'button'
         catch (e: any) { setErr(e?.message || '결제를 마치지 못했습니다.'); }
         setBusy(false);
     };
-    const out = context === 'exam' && info && !info.unlimited && info.freeLeft <= 0;
+    // [12/26 대표] 내신 = 이용권 전용 규칙이 켜지면 「주 무료 횟수」는 옛 이용권이 남은 회원(legacyFree)에게만 있다
+    const rule = !!info?.naesinRule;
+    const out = context === 'exam' && info && !info.unlimited && info.freeLeft <= 0 && (!rule || !!info.legacyFree);
+    const lockTitle = !rule || context !== 'exam' ? '' : from === 'template' ? '학교 양식은 이용권 회원 전용이에요' : !info?.naesinOpen ? '내신 문제는 이용권 회원 전용이에요' : '';
+    const lockText = '모의고사·사관·경찰대 문제는 횟수 제한 없이 무료로 만들 수 있어요. 내신 문제와 학교 양식은 시험지 1장권·시험대비권·강사 이용권으로 쓸 수 있습니다.';
     return (
         <div className="rd rd-overlay" style={{ zIndex: 300 }} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
             <div className="rd-modal rd-modal-sm rd-pass" role="dialog" aria-modal="true" aria-labelledby="pass-title">
                 <div className="rd-sheet-handle" aria-hidden="true" />
                 <div className="rd-modal-head">
-                    <h2 id="pass-title" className="rd-modal-title">{out ? '이번 주 무료 횟수를 다 쓰셨어요' : '이용권'}</h2>
+                    <h2 id="pass-title" className="rd-modal-title">{lockTitle || (out ? '이번 주 무료 횟수를 다 쓰셨어요' : '이용권')}</h2>
                     <button type="button" className="rd-modal-x" aria-label="닫기" onClick={onClose}><X size={20} /></button>
                 </div>
                 <p className="rd-modal-text">
-                    {out ? PLAN_COPY.exhausted : '쓰시는 만큼 골라 보세요.'}
+                    {lockTitle ? lockText : out ? PLAN_COPY.exhausted : '쓰시는 만큼 골라 보세요.'}
                 </p>
                 <PendingOrderNotice userId={user?.id} kind="cart" />
                 <div className="rd-pass-card">

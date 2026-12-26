@@ -1,4 +1,4 @@
-import { DEFAULT_TEMPLATE_ID, findTemplate, cleanTemplateInputs, templateFields } from '@/lib/hml-v2/templates';
+import { DEFAULT_TEMPLATE_ID, EXAM_TEMPLATES, findTemplate, cleanTemplateInputs, templateFields } from '@/lib/hml-v2/templates';
 import { loadSchoolTemplateXml } from '@/lib/hml-v2/templateStore';
 import { withSourceLine } from '@/lib/hml-v2/sourceLine';
 import { createHash, randomUUID } from 'crypto';
@@ -8,8 +8,9 @@ import {createAdminClient} from '@/utils/supabase/server-admin';
 import {availableCatalog} from '@/lib/questions/catalog';
 import { privateCatalog, stripPrivate } from '@/lib/questions/privateDb';
 import { passStatus } from '@/lib/qbPass';
-import { chooseCharge } from '@/lib/planAccess';
-import { PLAN_COPY, QB_LIMITS, FREE_TRIAL } from '@/lib/qbPassConfig';
+import { chooseCharge, type PlanCharge } from '@/lib/planAccess';
+import { isNaesin, NAESIN_LOCK_COPY } from '@/lib/questions/naesin';
+import { PLAN_COPY, QB_LIMITS, FREE_TRIAL, naesinRuleOn } from '@/lib/qbPassConfig';
 import { wholeCatalogIneligible, sharedCatalog } from '@/lib/questions/fastScope';
 import { isPersonalDbFree } from '@/lib/config';
 import {resolveScope} from '@/lib/questions/scope';
@@ -73,7 +74,9 @@ export async function POST(req: NextRequest) {
         //   전에는 차례로 7~10왕복이었다. 판정 순서와 오류 문구는 그대로 두려고, 결과는 아래에서 예전 순서대로 하나씩 꺼내 검사한다.
         const folderAsked = !!folderId && folderId !== 'root';
         const titleOk = typeof title === 'string' && !!title.trim() && title.length <= 100;
-        const [priorR, passR, countR, folderR, sharedR, mineR, sameNameR] = await Promise.all([
+        // [12/26 대표] 내신 = 이용권 전용 — 담은 문항에 내신이 있는지는 차감을 정하기 전에 알아야 한다(가벼운 열만 먼저 읽는다).
+        const idsLookOk = Array.isArray(ids) && ids.length >= 1 && ids.length <= QB_LIMITS.pass.questions && ids.every((id: unknown) => typeof id === 'string' && uuidPattern.test(id));
+        const [priorR, passR, countR, folderR, sharedR, mineR, sameNameR, naesinR] = await Promise.all([
             settle(priorResult()),
             settle(passStatus(user)),
             settle(supabase.from('user_items').select('*', { count: 'exact', head: true }).eq('user_id', user.id).eq('type', 'saved_exam')),
@@ -81,6 +84,7 @@ export async function POST(req: NextRequest) {
             settle(sharedCatalog()),      // 무료 모드에서는 검색과 같은 5분 기억본(전에는 저장마다 exam_materials 6,946행 약 1.9MB 를 새로 읽었다)
             settle(privateCatalog()),     // 전용 개인DB 는 사람마다 달라 매번 읽는다
             titleOk ? settle(supabase.from('user_items').select('name').eq('user_id', user.id).eq('type', 'saved_exam').like('name', `${title}%`)) : null,
+            naesinRuleOn() && idsLookOk ? settle(admin.from('questions').select('id,school,semester,work_status').in('id', ids)) : null,
         ]);
         const prior = unwrap(priorR);
         if (prior) return success(prior);
@@ -106,8 +110,34 @@ export async function POST(req: NextRequest) {
                 error: `강사 이용권은 최근 30일 동안 시험지를 ${pass.teacherCap.limit}장까지 만들 수 있습니다.${at ? ` ${at}부터 다시 만들 수 있습니다.` : ''} 이미 만든 시험지는 보관함에서 그대로 받으실 수 있습니다.` }, { status: 429 });
         }
         // 시험지는 주 무료 → 시험대비권 → 시험지 1장권. 강사 이용권은 차감하지 않는다.
-        const charge = pass.unlimited ? null : chooseCharge(pass, 'exam');
-        if (!pass.unlimited && !charge) return NextResponse.json({
+        // [12/26 대표] 학교 양식은 이용권 구매자만 — 주 무료 횟수로는 만들 수 없다. 강사 이용권·운영자는 그대로, 그 밖에는 시험대비권 → 1장권에서 뺀다(무료 횟수는 남겨 둔다).
+        const paidTemplate = !!templateAsked && !!EXAM_TEMPLATES.find(t => t.id === templateAsked)?.paidOnly;
+        const passHolder = !!pass.passUntil || pass.admin;
+        // [12/26 대표] 내신 = 이용권 전용. 규칙이 켜지면 주 무료 횟수는 없다:
+        //   모의고사·사관·경찰대만 담았으면 횟수 제한 없이 무료('open'), 내신이 한 문항이라도 있으면 시험대비권 → 1장권에서 뺀다.
+        //   규칙 전에 산 시험대비권·1장권이 살아 있는 회원(legacyFree)은 그동안 내신도 주 무료 횟수를 먼저 쓴다(산 때의 약속).
+        let hasNaesin = false;
+        if (pass.naesinRule && !passHolder) {
+            if (!naesinR) return NextResponse.json({ success: false, error: `서로 다른 문항을 1~${QB_LIMITS.free.questions}개 선택해주세요.` }, { status: 400 });
+            const { data: metaRows, error: metaError } = unwrap(naesinR);
+            if (metaError) return NextResponse.json({ success: false, error: '문항 정보를 확인하지 못했습니다. 잠시 후 다시 시도해주세요.' }, { status: 503 });
+            hasNaesin = (metaRows || []).some(isNaesin);
+        }
+        const charge: PlanCharge | null = pass.naesinRule
+            ? (passHolder ? null
+                : !hasNaesin && !paidTemplate ? 'open'
+                : pass.legacyFree && !paidTemplate && pass.freeExamLeft > 0 ? 'free'
+                : chooseCharge(pass, 'exam', true))
+            : paidTemplate ? (passHolder ? null : chooseCharge(pass, 'exam', true)) : pass.unlimited ? null : chooseCharge(pass, 'exam');
+        if (pass.naesinRule && hasNaesin && !passHolder && !charge) return NextResponse.json({
+            success: false, code: 'QB_NAESIN_PASS', pass,
+            error: pass.naesinOpen ? `이용권의 남은 횟수를 모두 쓰셨습니다. ${PLAN_COPY.exhausted}` : NAESIN_LOCK_COPY,
+        }, { status: 402 });
+        if (paidTemplate && !passHolder && !charge) return NextResponse.json({
+            success: false, code: 'QB_TEMPLATE_PASS', pass,
+            error: pass.naesinRule ? '학교 양식은 이용권 회원만 쓸 수 있습니다. 기본 양식은 모의고사·사관·경찰대 문제로 무료로 만들 수 있어요.' : '학교 양식은 이용권 회원만 쓸 수 있습니다. 주 무료 횟수로는 기본 양식만 만들 수 있어요.',
+        }, { status: 402 });
+        if (!pass.naesinRule && !paidTemplate && !pass.unlimited && !charge) return NextResponse.json({
             success: false, code: 'QB_PASS_REQUIRED', pass,
             error: `이번 주 무료 횟수를 모두 쓰셨습니다. ${PLAN_COPY.exhausted}`,
         }, { status: 402 });
@@ -375,7 +405,7 @@ export async function POST(req: NextRequest) {
 
         // 3. Load Template
         // [12/24 대표] 양식 선택 — 열리지 않은 양식(운영자 전용)을 보내면 기본 양식으로 만든다.
-        const tpl = findTemplate(templateAsked, pass.admin);
+        const tpl = findTemplate(templateAsked);
         const tplInputs = cleanTemplateInputs(tpl, body?.templateInputs);
         let templatePath = path.join(process.cwd(), '수학ETF양식.hml');
         if (!fs.existsSync(templatePath)) templatePath = path.join(process.cwd(), '재조립양식.hml');
@@ -465,7 +495,8 @@ export async function POST(req: NextRequest) {
         // 7. DB Item
         const session = req.headers.get('x-qb-session-id') || '';
         rpcStarted = true;
-        const {data:itemData,error:itemError} = await admin.rpc('save_plan_exam_item',{
+        //   [12/26] 규칙이 켜지면 서버가 정한 차감을 그대로 따르는 v2 함수를 쓴다(옛 함수는 무료 횟수가 남으면 무조건 무료부터 썼다).
+        const {data:itemData,error:itemError} = await admin.rpc(pass.naesinRule ? 'save_plan_exam_item_v2' : 'save_plan_exam_item',{
             p_user_id:user.id,p_folder_id:folderId==='root'?null:(folderId||null),p_name:titleStr,p_reference_id:fileId,
             p_details:{...metaData,request_id:requestId,request_fingerprint:requestFingerprint,file_format:'hml',pdf_only:false,analytics_session_id:uuidPattern.test(session)?session:null},
             p_session_id:uuidPattern.test(session)?session:null,p_track:productionSite(req)&&user.email!=='mathofhy@naver.com',

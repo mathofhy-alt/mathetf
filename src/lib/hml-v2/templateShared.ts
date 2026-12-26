@@ -16,7 +16,7 @@ export type ExamTemplate = {
     id: string;
     name: string;
     desc: string;
-    adminOnly?: boolean;   // 누구에게 열지 정하기 전에는 운영자만
+    paidOnly?: boolean;   // [12/26 대표] 학교 양식은 이용권 구매자만 — 주 무료 횟수로는 만들 수 없다(서버 save 가 막는다)
     school?: string;   // [12/25 대표] 학교 정식 이름·지역 — 동명이교를 「광남고 · 서울 광진구」로 구분하고, 담은 문항의 학교로 양식을 추천한다
     region?: string;
     gu?: string;

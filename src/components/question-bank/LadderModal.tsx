@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Loader2, RefreshCw } from 'lucide-react';
 import QuestionRenderer from '@/components/QuestionRenderer';
+import NaesinLock from './NaesinLock';
+import { isNaesin } from '@/lib/questions/naesin';
 
 /**
  * 수업 사다리 창 (10/7). 목표 문항 하나 → 기초·유형·목표 순서로 미리 보고, 단계별 개수를 고르고,
@@ -19,8 +21,9 @@ const STEP_NOTE: Record<string, string> = {
     '목표': '수업에서 풀 목표 문항',
 };
 
-export default function LadderModal({ target, cartIds, onClose, onAdd }: {
+export default function LadderModal({ target, cartIds, onClose, onAdd, naesinLocked, onNeedPass }: {
     target: any; cartIds: Set<string>; onClose: () => void; onAdd: (qs: any[], summary: string) => void;
+    naesinLocked?: boolean; onNeedPass?: () => void;   // [12/26 대표] 내신 = 이용권 전용
 }) {
     const [perStep, setPerStep] = useState(2);
     const [steps, setSteps] = useState<Step[] | null>(null);
@@ -117,7 +120,7 @@ export default function LadderModal({ target, cartIds, onClose, onAdd }: {
                                                 {p.reasons.map(r => <em key={r}>{r}</em>)}
                                                 {cartIds.has(p.id) && <em className="is-in">이미 담음</em>}
                                             </div>
-                                            <div className="rd-qview">{q ? <QuestionRenderer xmlContent={q.content_xml} externalImages={q.question_images} displayMode="question" showDownloadAction={false} className="border-none shadow-none p-0" /> : <p className="rd-ladder-msg">불러오는 중…</p>}</div>
+                                            <div className="rd-qview">{q && naesinLocked && isNaesin(q) ? <NaesinLock small onClick={onNeedPass} /> : q ? <QuestionRenderer xmlContent={q.content_xml} externalImages={q.question_images} displayMode="question" showDownloadAction={false} className="border-none shadow-none p-0" /> : <p className="rd-ladder-msg">불러오는 중…</p>}</div>
                                             {s.label !== '목표' && <button type="button" className="rd-btn rd-btn-gray rd-ladder-swap" onClick={() => swap(si, pi)} disabled={!s.alternates.some(a => detail.has(a.id))}>
                                                 <RefreshCw size={14} aria-hidden="true" /> 다른 문항으로
                                             </button>}

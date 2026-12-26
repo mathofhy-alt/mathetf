@@ -19,9 +19,12 @@ interface ConfigModalProps {
     templates?: ExamTemplate[];
     initialTemplate?: TemplateChoice;
     questions?: { subject?: string | null; question_type?: string | null; school?: string | null; region?: string | null; district?: string | null }[];
+    // [12/26 대표] 학교 양식은 이용권 구매자만 — 지금 쓸 수 있는 이용권(강사 이용권·시험대비권·1장권). null = 없음, undefined = 아직 모름(서버가 다시 확인한다)
+    schoolPass?: 'teacher' | 'exam' | 'sheet' | null;
+    onNeedPass?: () => void;
 }
 
-export default function ConfigModal({ onClose, onConfirm, isGenerating, initialTitle = '', initialQuestionsPerColumn = 2, initialShowSource = true, initialShowPoints = false, onDraftChange, templates = [], initialTemplate, questions = [] }: ConfigModalProps) {
+export default function ConfigModal({ onClose, onConfirm, isGenerating, initialTitle = '', initialQuestionsPerColumn = 2, initialShowSource = true, initialShowPoints = false, onDraftChange, templates = [], initialTemplate, questions = [], schoolPass, onNeedPass }: ConfigModalProps) {
     const [title, setTitle] = useState(initialTitle);
     const [questionsPerColumn, setQuestionsPerColumn] = useState(initialQuestionsPerColumn);
     const [showSource, setShowSource] = useState(initialShowSource);
@@ -39,6 +42,7 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
     });
     const template = templates.find(t => t.id === templateId);
     const inputs = inputsById[templateId] || {};
+    const locked = !!template?.paidOnly && schoolPass === null;   // 학교 양식을 골랐는데 이용권이 없다
     const pickTemplate = (id: string) => {
         const t = templates.find(x => x.id === id);
         if (t && !inputsById[id]) setInputsById(p => ({ ...p, [id]: templateDefaults(t, questions) }));
@@ -53,6 +57,7 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         if (!title.trim()) return;
+        if (locked) { onNeedPass?.(); return; }
         onConfirm(title, questionsPerColumn, showSource, showPoints, { id: templateId, inputs });
     };
 
@@ -87,13 +92,13 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
                             autoFocus
                         />
                         <p className="rd-help">
-                            무료·시험지 1장권·시험대비권·강사 이용권 모두 보관함에 저장한 뒤 한글(HML)·PDF로 받을 수 있습니다.
+                            만든 시험지는 보관함에 저장한 뒤 한글(HML)·PDF로 받을 수 있습니다.
                         </p>
                     </div>
 
                     {templates.length > 1 && (
                     <div className="rd-field">
-                        <label className="rd-field-label">양식</label>
+                        <label className="rd-field-label">양식{templates.length > 4 && <span className="rd-tpl-badge">학교 양식은 이용권 전용</span>}</label>
                         {templates.length <= 4 ? (
                         <div className="rd-seg">
                             {templates.map((t) => (
@@ -135,7 +140,16 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
                         </div>
                         )}
                         {template && <p className="rd-help">{template.desc}</p>}
-                        {template && template.inputs.length > 0 && (
+                        {locked && (
+                            <div className="rd-tpl-lock" role="status">
+                                <p><b>학교 양식은 이용권 회원 전용입니다.</b> 시험지 1장권·시험대비권·강사 이용권 중 하나가 있으면 바로 쓸 수 있습니다.</p>
+                                <button type="button" className="rd-btn rd-btn-primary" onClick={() => onNeedPass?.()}>이용권 보기</button>
+                            </div>
+                        )}
+                        {template?.paidOnly && (schoolPass === 'exam' || schoolPass === 'sheet') && (
+                            <p className="rd-help">학교 양식 시험지는 {schoolPass === 'exam' ? '시험대비권 1건' : '시험지 1장권 1장'}을 씁니다.</p>
+                        )}
+                        {template && !locked && template.inputs.length > 0 && (
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10, marginTop: 10 }}>
                                 {template.inputs.map((inp) => (
                                     <label key={inp.key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
@@ -153,7 +167,7 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
                                 ))}
                             </div>
                         )}
-                        {template && template.inputs.length > 0 && (
+                        {template && !locked && template.inputs.length > 0 && (
                             <p className="rd-help">
                                 {template.subjectCodes && Object.keys(template.subjectCodes).length > 0 && <>과목코드: {Object.entries(template.subjectCodes).map(([s, c]) => `${s} ${c}`).join(' · ')}. </>}
                                 비운 칸은 빈칸으로 찍혀 손으로 적을 수 있습니다.
@@ -227,7 +241,7 @@ export default function ConfigModal({ onClose, onConfirm, isGenerating, initialT
                             disabled={!title.trim() || isGenerating}
                             className="rd-btn rd-btn-primary"
                         >
-                            {isGenerating ? '생성 중...' : '시험지 생성하기'}
+                            {isGenerating ? '생성 중...' : locked ? '이용권 보고 만들기' : '시험지 생성하기'}
                         </button>
                     </div>
                 </form>
