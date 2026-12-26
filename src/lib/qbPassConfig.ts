@@ -23,7 +23,8 @@ export const freeBundleOverMessage = (n: number) =>
 export const overLimitMessage = (n: number) =>
     `한 번에 ${FREE_TRIAL.questions}문항까지 받을 수 있어요. 지금 ${n}문항을 고르셨으니 ${FREE_TRIAL.questions}문항 이하로 나눠서 받아 주세요.\n(한 번에 ${FREE_TRIAL.questions}문항 넘게 받기는 강사 이용권에서만 됩니다. 1회권·시험대비권으로는 풀리지 않아요.)`;
 export const BUNDLE_KEEP_DAYS = 30;
-// [12/26 대표] 내신 = 이용권 전용이 되는 시각(아래 NAESIN_RULE_START) 뒤에는 주 무료 횟수가 없다 — 차감 순서를 말하는 문구는 전부 이 함수를 쓴다.
+export const NAESIN_RULE_START = '2026-12-27T00:00:00+09:00';   // [12/26 대표] 「적용은 오늘 저녁 12시」 — 설명은 아래 QB_PAYWALL_START 옆
+// [12/26 대표] 내신 = 이용권 전용이 되는 시각(NAESIN_RULE_START) 뒤에는 주 무료 횟수가 없다 — 차감 순서를 말하는 문구는 전부 이 함수를 쓴다.
 export function naesinRuleOn(now = Date.now()) { return now >= naesinRuleStart(); }
 export function naesinRuleStart() { return new Date(process.env.NEXT_PUBLIC_NAESIN_RULE_START || NAESIN_RULE_START).getTime(); }
 export const examOrderCopy = () => naesinRuleOn()
@@ -80,7 +81,7 @@ export const paywallOn = (now = Date.now()) => now >= new Date(QB_PAYWALL_START)
  *   환경 변수 NEXT_PUBLIC_NAESIN_RULE_START 가 있으면 그 값을 쓴다(개발 서버 시험용 — 화면·서버가 같이 본다).
  *   ⚠ 켜기 전에 DB 함수 save_plan_exam_item_v2 가 운영에 있어야 한다(supabase/migrations/20261226_naesin_pass_only.sql).
  */
-export const NAESIN_RULE_START = '2026-12-27T00:00:00+09:00';   // [12/26 대표] 「적용은 오늘 저녁 12시」
+// (값은 위 BUNDLE_KEEP_DAYS 아래에 있다 — PASS_PLANS 가 파일을 읽는 순간 examOrderCopy() 를 부르므로 그보다 먼저 정해져 있어야 한다)
 
 
 export const PLAN_COPY = {
