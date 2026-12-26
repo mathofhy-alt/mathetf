@@ -20,24 +20,27 @@ function Rows({ items }: { items: SimilarExam[] }) {
     </div>;
 }
 
-export default function SimilarExams({ sets }: { sets: SimilarExamSets }) {
+export default function SimilarExams({ sets, bare = false }: { sets: SimilarExamSets; bare?: boolean }) {
     const a = sets.hard_similar || [], b = sets.method_similar || [];
     if (!a.length && !b.length) return null;
+    // bare: 시험지 상세의 「더 보기」 접기 안(12/26) — 제목·바깥 틀 없이 두 묶음만
+    const grid = <div className="rd-sx-grid">
+        {a.length > 0 && <div>
+            <h3 className="rd-sx-h3">고난도 문항과 닮은 문제가 나온 시험지 Top {a.length}</h3>
+            <p className="rd-sx-sub">이 시험의 분석상 고난도 문항과 비슷한 문항이 많이 나온 순서예요. 「이 시험 번호↔그 시험 번호」로 짝을 보여 드려요.</p>
+            <Rows items={a} />
+        </div>}
+        {b.length > 0 && <div>
+            <h3 className="rd-sx-h3">같은 풀이법이 통하는 시험지 Top {b.length}</h3>
+            <p className="rd-sx-sub">문제 모양은 달라도 같은 방법으로 풀리는 문항이 많이 나온 순서예요.</p>
+            <Rows items={b} />
+        </div>}
+    </div>;
+    if (bare) return <div className="rd-sx is-bare">{grid}</div>;
     return <section className="rd-x-more rd-sx" aria-labelledby="similar-exams-title">
         <div className="rd-wrap">
             <h2 id="similar-exams-title" className="rd-x-h2">비슷한 문제가 나온<br />다른 학교 시험지</h2>
-            <div className="rd-sx-grid">
-                {a.length > 0 && <div>
-                    <h3 className="rd-sx-h3">고난도 문항과 닮은 문제가 나온 시험지 Top {a.length}</h3>
-                    <p className="rd-sx-sub">이 시험의 분석상 고난도 문항과 비슷한 문항이 많이 나온 순서예요. 「이 시험 번호↔그 시험 번호」로 짝을 보여 드려요.</p>
-                    <Rows items={a} />
-                </div>}
-                {b.length > 0 && <div>
-                    <h3 className="rd-sx-h3">같은 풀이법이 통하는 시험지 Top {b.length}</h3>
-                    <p className="rd-sx-sub">문제 모양은 달라도 같은 방법으로 풀리는 문항이 많이 나온 순서예요.</p>
-                    <Rows items={b} />
-                </div>}
-            </div>
+            {grid}
         </div>
     </section>;
 }

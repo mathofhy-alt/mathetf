@@ -9,11 +9,13 @@ import { bookletShort } from '@/lib/booklet/config';
 
 // [12/14 대표] 시험지 상세 「비슷한 기출문제 한 회분」(학생용, 1,000원).
 // 이 시험의 문항마다 가장 비슷한 다른 학교 기출을 한 문제씩 골라 같은 순서로 묶은 PDF. 처음 누른 사람 때 굽고, 그 뒤로는 저장된 책으로 간다.
-export default function SimilarCard({ examId, school }: { examId: string; school: string }) {
+// skeleton: 불러오는 동안 같은 크기의 빈 카드로 자리를 잡아 둔다(카드가 늦게 붙으며 줄이 출렁이지 않게). 자료가 없으면 사라진다.
+export default function SimilarCard({ examId, school, skeleton = false }: { examId: string; school: string; skeleton?: boolean }) {
   const router = useRouter();
   const [info, setInfo] = useState<{ n: number; total: number; price: number } | null>(null);
   const [wait, setWait] = useState<BookletWait | null>(null);   // 굽는 동안의 진행 표시(없으면 버튼)
   const [notice, setNotice] = useState('');
+  const [loaded, setLoaded] = useState(false);
   const alive = useRef(true);
 
   useEffect(() => {
@@ -21,11 +23,12 @@ export default function SimilarCard({ examId, school }: { examId: string; school
     fetch(`/api/booklet?exam=${encodeURIComponent(examId)}`)
       .then(r => r.ok ? r.json() : null)
       .then(d => { if (alive.current && d?.n > 0) setInfo(d); })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { if (alive.current) setLoaded(true); });
     return () => { alive.current = false; };
   }, [examId]);
 
-  if (!info) return null;
+  if (!info) return skeleton && !loaded ? <div className="rd-get-card is-zone rd-xg-skel" aria-hidden="true" /> : null;
   const short = bookletShort(school);
 
   const make = async () => {
@@ -62,8 +65,9 @@ export default function SimilarCard({ examId, school }: { examId: string; school
   return <div className="rd-get-card is-zone rd-bk rd-sim">
     <p className="rd-get-kicker">이 시험 한 번 더</p>
     <h2 className="rd-get-title">비슷한 기출문제 한 회분</h2>
-    <p className="rd-bk-desc">이 시험의 문항마다 가장 비슷한 다른 학교 기출문제를 한 문제씩 골랐습니다. {short} 시험과 같은 순서, 같은 번호로 풀 수 있고 빠른 정답과 해설이 들어 있습니다.</p>
-    <p className="rd-bk-sum"><span>{info.n}문항 한 회분</span><b>{info.price.toLocaleString()}원</b></p>
+    <p className="rd-bk-desc">문항마다 가장 비슷한 다른 학교 기출을 한 문제씩 골랐습니다. {short} 시험과 같은 순서이고 빠른 정답과 해설이 들어 있습니다.</p>
+    <p className="rd-bk-sum rd-get-price"><span>{info.n}문항 한 회분</span><b>{info.price.toLocaleString()}원</b></p>
+    <span className="rd-get-sp" aria-hidden="true" />
     {notice && <p role="alert" className="rd-op-error">{notice}</p>}
     {wait ? <BookletProgress wait={wait} noun="문제를" />
       : <button type="button" onClick={make} className="rd-cart-btn"><Files size={18} aria-hidden="true" />비슷한 문제 보러 가기</button>}

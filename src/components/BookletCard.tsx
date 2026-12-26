@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { BookOpen } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
@@ -14,15 +16,18 @@ type Unit = { unit: string; n: number; low: number; high: number };
 // brief: 결제 결과 팝업용 — 이 시험의 단원만 먼저 보이고 나머지는 「다른 단원도 고르기」로 편다.
 // startEmpty: 학교 이름으로 바로 들어온 화면(/booklet) — 시험 범위를 모르니 아무 단원도 골라 두지 않는다.
 // subject: 그 화면에서 고른 과목 — 학년을 가리지 않고 그 과목 단원만 보여 주고, 과목으로 책을 만든다(과목은 BookletFinder 가 고르게 한다).
+// compact: 시험지 상세의 가로 카드 줄(12/26) — 단원 목록을 접어 두고 「단원 바꾸기」를 누르면 카드 줄 아래 칸(unitsSlot)에 펼친다.
 // where: 어디에 놓인 카드인지(exam·school·menu·paid). 보인 횟수·누른 횟수를 남긴다(feature_usage booklet_view / booklet_click).
 const log = (feature: string, title: string) => { fetch('/api/log/feature', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ feature, title }), keepalive: true }).catch(() => {}); };
-export default function BookletCard({ examId, school, grade = '', examUnits, brief = false, startEmpty = false, subject, where = 'exam', loginNext }: { examId: string; school: string; grade?: string | number; examUnits: string[]; brief?: boolean; startEmpty?: boolean; subject?: string; where?: string; loginNext?: string }) {
+export default function BookletCard({ examId, school, grade = '', examUnits, brief = false, startEmpty = false, subject, where = 'exam', loginNext, compact = false, unitsSlot }: { examId: string; school: string; grade?: string | number; examUnits: string[]; brief?: boolean; startEmpty?: boolean; subject?: string; where?: string; loginNext?: string; compact?: boolean; unitsSlot?: string }) {
   const router = useRouter();
   const [units, setUnits] = useState<Unit[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [wait, setWait] = useState<BookletWait | null>(null);   // 굽는 동안의 진행 표시(없으면 버튼)
   const [notice, setNotice] = useState('');
   const [showAll, setShowAll] = useState(false);
+  const [unitsOpen, setUnitsOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const alive = useRef(true);
   const box = useRef<HTMLDivElement>(null);
   const tag = `${where}|${bookletShort(school)}|${subject || grade}`;
@@ -36,7 +41,7 @@ export default function BookletCard({ examId, school, grade = '', examUnits, bri
         setUnits(d.units);
         const mine = d.units.filter((u: Unit) => examUnits.includes(u.unit)).map((u: Unit) => u.unit);
         setPicked(mine.length ? mine : startEmpty ? [] : d.units.map((u: Unit) => u.unit));
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => { if (alive.current) setLoaded(true); });
     return () => { alive.current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [school, grade, subject, examUnits.join(',')]);
@@ -52,7 +57,7 @@ export default function BookletCard({ examId, school, grade = '', examUnits, bri
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownOnce, tag]);
 
-  if (!units) return null;
+  if (!units) return compact && !loaded ? <div className="rd-get-card is-zone rd-xg-skel" aria-hidden="true" /> : null;
   const total = units.filter(u => picked.includes(u.unit)).reduce((s, u) => s + u.n, 0);
   if (units.reduce((s, u) => s + u.n, 0) < BOOKLET_MIN_QUESTIONS) return null;
   const short = bookletShort(school);
@@ -91,6 +96,44 @@ export default function BookletCard({ examId, school, grade = '', examUnits, bri
       setWait(null);
     }
   };
+
+  // 시험지 상세의 가로 카드: 카드에는 값 한 줄만, 단원 목록은 카드 줄 아래 넓은 칸에서 고른다
+  if (compact) {
+    const others = units.filter(u => !examUnits.includes(u.unit));
+    const pickedCount = units.filter(u => picked.includes(u.unit)).length;
+    const sum = `${pickedCount}단원 ${total}문항 × ${BOOKLET_PRICE_PER_QUESTION}원`;
+    const price = `${(total * BOOKLET_PRICE_PER_QUESTION).toLocaleString()}원`;
+    const few = total < BOOKLET_MIN_QUESTIONS;
+    const opt = (u: Unit) => <label key={u.unit} className={`rd-xu-opt ${picked.includes(u.unit) ? 'is-on' : ''}`}>
+      <input type="checkbox" checked={picked.includes(u.unit)} onChange={() => toggle(u.unit)} /><span>{bookletUnitLabel(u.unit)}</span><em>{u.n}</em>
+    </label>;
+    const slot = unitsOpen && unitsSlot && typeof document !== 'undefined' ? document.getElementById(unitsSlot) : null;
+    const panel = <div className="rd-xu">
+      <div className="rd-xu-head"><h3>문제집에 넣을 단원</h3><p><span>{sum}</span><b>{price}</b></p></div>
+      {mine.length > 0 && <><h4>이 시험에 나온 단원</h4><fieldset className="rd-xu-grid" disabled={!!wait}><legend className="sr-only">이 시험에 나온 단원</legend>{mine.map(opt)}</fieldset></>}
+      {others.length > 0 && <><h4>{mine.length > 0 ? `${short}의 다른 단원` : `${short}가 낸 단원`}</h4><fieldset className="rd-xu-grid" disabled={!!wait}><legend className="sr-only">다른 단원</legend>{others.map(opt)}</fieldset></>}
+      <div className="rd-xu-foot">
+        {mine.length > 0 && <button type="button" className="rd-xu-txt" disabled={!!wait} onClick={() => setPicked(mine.map(u => u.unit))}>이 시험 단원만 다시 고르기</button>}
+        <Link href="/booklet" className="rd-xu-txt">다른 학교·과목으로 만들기</Link>
+        <span className="rd-xu-sp" />
+        <button type="button" className="rd-xu-txt" onClick={() => setUnitsOpen(false)}>접기</button>
+        <button type="button" onClick={make} disabled={!!wait || few} className="rd-btn rd-btn-primary">{few ? `${BOOKLET_MIN_QUESTIONS}문항 이상 골라 주세요` : '문제집 보러 가기'}</button>
+      </div>
+    </div>;
+    return <div ref={box} className="rd-get-card is-zone rd-bk">
+      <p className="rd-get-kicker">{short} 시험 대비</p>
+      <h2 className="rd-get-title">우리 학교 유형 문제집</h2>
+      <p className="rd-bk-desc">{short}가 최근 4년 동안 낸 문제를 단원·유형별로 묶었습니다. 빠른 정답과 해설이 들어 있습니다.</p>
+      <p className="rd-bk-sum rd-get-price"><span>{sum}</span><b>{price}</b></p>
+      <span className="rd-get-sp" aria-hidden="true" />
+      {notice && <p role="alert" className="rd-op-error">{notice}</p>}
+      {wait ? <BookletProgress wait={wait} noun="문제집을" />
+        : <button type="button" onClick={make} disabled={few} className="rd-cart-btn"><BookOpen size={18} aria-hidden="true" />{few ? `${BOOKLET_MIN_QUESTIONS}문항 이상 골라 주세요` : '문제집 보러 가기'}</button>}
+      <p className="rd-get-foot">{wait ? <>다 되면 미리보기 화면으로 넘어갑니다.<br />나갔다 와도 이어집니다.</>
+        : <>{mine.length > 0 && pickedCount === mine.length && mine.every(u => picked.includes(u.unit)) ? `이 시험 단원 ${mine.length}개가 골라져 있습니다.` : `${pickedCount}개 단원을 골랐습니다.`} <button type="button" className="rd-xu-txt" aria-expanded={unitsOpen} onClick={() => setUnitsOpen(o => !o)}>{unitsOpen ? '단원 접기' : '단원 바꾸기'}</button></>}</p>
+      {unitsOpen && (slot ? createPortal(panel, slot) : panel)}
+    </div>;
+  }
 
   return <div ref={box} className="rd-get-card is-zone rd-bk">
     <p className="rd-get-kicker">{short} 시험 대비</p>

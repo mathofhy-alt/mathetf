@@ -105,6 +105,8 @@ export default function FreeProblemCTA({ examId, filename, sourceKey, school, cr
             <p className="rd-get-kicker">회원 무료</p>
             <h2 className="rd-get-title">문제 전체 PDF</h2>
             <p className="rd-get-text">워터마크 없는 깨끗한 문제지예요. 해설은 없습니다.</p>
+            <p className="rd-get-price"><span>{authed ? '바로 내려받기' : '회원가입 후 바로'}</span><b>무료</b></p>
+            <span className="rd-get-sp" aria-hidden="true" />
             {authed ? (
                 <button type="button" onClick={handleDownload} disabled={downloading} className="rd-btn rd-btn-primary rd-btn-block">
                     <Download size={18} aria-hidden="true" /> {downloading ? '받는 중' : '무료로 받기'}

@@ -1,12 +1,13 @@
 import Link from 'next/link';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { examEditorials } from '@/lib/exam-editorials';
 import LongEditorialArticle, { type LongEditorial } from '@/components/LongEditorial';
 import SimilarExams from '@/components/SimilarExams';
 import ExamEditorialArticle from '@/components/ExamEditorial';
 import Header from '@/components/Header';
 import ExamPreview from '@/components/exam/ExamPreview';
-import ExamSide from '@/components/exam/ExamSide';
+import ExamGet from '@/components/exam/ExamGet';
+import ExamOpinionFold from '@/components/exam/ExamOpinionFold';
 import { ExamOpinion } from '@/components/ExamOpinions';
 import FreeProblemCTA from '@/components/FreeProblemCTA';
 import PaidMaterialChoice from '@/components/PaidMaterialChoice';
@@ -69,13 +70,24 @@ export default function ExamDetailV2({ row, previews, questionCount, sourceKey, 
   const examName = `${row.grade ? `${row.grade}학년 ` : ''}${period} ${row.exam_type || ''}`.trim();
   const nearArea = nearbyExams.some(e => e.district && e.district === row.district) ? row.district : row.region;
 
+  const similarSets = longEditorial?.similar_exams;
+  const similarCount = (similarSets?.hard_similar?.length || 0) + (similarSets?.method_similar?.length || 0);
+  const isHigh = /고등학교$/.test(row.school);
+  // 손으로 쓴 분석글(110장)은 길어서 오른쪽 단에 두면 미리보기 아래가 1,400px 빈다 → 그때는 한 단으로 내려 쌓는다
+  const hasRight = !editorial && (!!composition || !!(opinionExamId && questionCount));
+  const moreTitle = hasMore ? `${row.school}의 다른 시험지` : nearbyExams.length > 0 ? `${nearArea} 다른 학교의 ${examName}` : '다른 기출 둘러보기';
+  const moreSub = hasMore ? `${relatedExams.length + otherYears.length}개` : nearbyExams.length > 0 ? `같은 시기에 치른 이웃 학교 시험지 ${nearbyExams.length}개` : '학교별 기출과 출제 동향';
+
+  // [12/26 대표] 화면 개편 — 「이것저것 너무 많이 들어가 뭐가 뭔지 모르겠다」. 시안 「다. 누구세요 스위치」.
+  //   제목 → 스위치 + 받기 카드 한 줄 → 미리보기(왼쪽)·시험 분석과 의견(오른쪽) → 더 보기 접기 3개(다른 시험지·비슷한 시험지·분석글).
+  //   없앤 내용은 없다. 접힌 것도 HTML 에는 그대로 있다.
   return (
-    <div className="rd rd-x">
+    <div className="rd rd-x rd-xo">
       <Header />
       <div>
         <section className="rd-wrap rd-x-top">
           <Link href={schoolDestination(row.school)} className="rd-x-back"><ChevronLeft size={18} aria-hidden="true" />{row.school} 시험지 목록</Link>
-          <h1 className="rd-x-h1">{row.school}{' '}<br />{titleRest}</h1>
+          <h1 className="rd-x-h1">{row.school}{' '}<span>{titleRest}</span></h1>
           <div className="rd-x-meta">
             <span className="rd-pill is-accent">{subject}</span>
             {questionCount ? <span className="rd-pill">{questionCount}문항</span> : null}
@@ -83,19 +95,27 @@ export default function ExamDetailV2({ row, previews, questionCount, sourceKey, 
           </div>
         </section>
 
-        <section className="rd-wrap">
-          <div className="rd-x-main">
-            <div className="rd-x-left">
-              <section id="exam-preview" className="rd-x-prev" aria-labelledby="exam-preview-title">
-                <div className="rd-x-prev-head">
-                  <h2 id="exam-preview-title">시험지 미리보기</h2>
-                  {/* [11/15 대표] 미리보기는 문제 첫 쪽 + 해설 첫 쪽 두 장만, 비회원 포함 모두에게. 옛 미리보기(문제 여러 쪽)는 1쪽만 */}
-                  <p>{hasSolPreview ? '문제 첫 쪽과 해설 첫 쪽을 누구나 볼 수 있어요.' : '문제 첫 쪽을 누구나 볼 수 있어요.'}</p>
-                </div>
-                {previews.length > 0 ? <ExamPreview images={shownPreviews} captions={hasSolPreview ? ['문제 1쪽', '해설 1쪽'] : ['문제 1쪽']} label={previewLabel} /> : <p className="rd-x-empty">미리보기를 준비 중입니다.</p>}
-              </section>
+        <ExamGet
+          free={row.free_pdf_url ? <FreeProblemCTA compact examId={row.id} filename={`${row.school}_${row.exam_year}_${row.grade}_${row.semester}_${row.exam_type}_문제.pdf`} sourceKey={sourceKey} school={row.school} createHref={createHref} hasSolutionMaterial={hasSolutionMaterial && paidMaterials.length > 0} /> : null}
+          paid={hasSolutionMaterial ? <PaidMaterialChoice examId={row.id} title={previewLabel} materials={paidMaterials} /> : null}
+          similar={hasDb && isHigh ? <SimilarCard skeleton examId={row.id} school={row.school} /> : null}
+          booklet={hasDb && isHigh ? <BookletCard compact unitsSlot="rd-xg-units" examId={row.id} school={row.school} grade={row.grade} examUnits={bookletExamUnits} /> : null}
+          make={hasDb ? { href: createHref, title: canStartWithQuestions ? `${questionCount}문항으로 시험지 만들기` : '문항 출제 자료 확인하기', count: canStartWithQuestions ? questionCount : null } : null}
+          empty={!row.free_pdf_url && !hasSolutionMaterial && !hasDb}
+        />
 
-              {editorial && <ExamEditorialArticle editorial={editorial} />}
+        <section className="rd-wrap">
+          <div className={`rd-xm${hasRight ? '' : ' is-solo'}`}>
+            <section id="exam-preview" className="rd-x-prev" aria-labelledby="exam-preview-title">
+              <div className="rd-x-prev-head">
+                <h2 id="exam-preview-title">시험지 미리보기</h2>
+                {/* [11/15 대표] 미리보기는 문제 첫 쪽 + 해설 첫 쪽 두 장만, 비회원 포함 모두에게. 옛 미리보기(문제 여러 쪽)는 1쪽만 */}
+                <p>{hasSolPreview ? '문제 첫 쪽과 해설 첫 쪽을 누구나 볼 수 있어요.' : '문제 첫 쪽을 누구나 볼 수 있어요.'}</p>
+              </div>
+              {previews.length > 0 ? <ExamPreview images={shownPreviews} captions={hasSolPreview ? ['문제 1쪽', '해설 1쪽'] : ['문제 1쪽']} label={previewLabel} /> : <p className="rd-x-empty">미리보기를 준비 중입니다.</p>}
+            </section>
+
+            {hasRight && <div className="rd-xm-right">
 
               {!editorial && composition && <section className="rd-x-analysis" aria-labelledby="exam-analysis-title">
                 <p className="rd-kicker">시험 분석</p>
@@ -123,74 +143,75 @@ export default function ExamDetailV2({ row, previews, questionCount, sourceKey, 
                   <div className="rd-x-concepts">{concepts.slice(0, 12).map(concept => <span key={concept}>{concept.replace(/[:_]/g, ' ')}</span>)}</div>
                 </>}
 
-                {narrative.length > 0 && <div className="rd-x-box">{narrative.map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div>}
+                {narrative.length > 0 && <details className="rd-xf">
+                  <summary className="rd-xf-head"><span>분류 결과 설명</span><ChevronDown size={20} aria-hidden="true" /></summary>
+                  <div className="rd-xf-body rd-xf-text">{narrative.map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div>
+                </details>}
               </section>}
-            </div>
 
-            <aside id="exam-side" className="rd-x-side" aria-label="자료 받기와 이용자 의견">
-              <ExamSide opinion={opinionExamId && questionCount ? { examId: opinionExamId, questionCount, initialOpinions: opinions } : null}>
-                <div className="rd-get-stack">
-                  {row.free_pdf_url && <FreeProblemCTA compact examId={row.id} filename={`${row.school}_${row.exam_year}_${row.grade}_${row.semester}_${row.exam_type}_문제.pdf`} sourceKey={sourceKey} school={row.school} createHref={createHref} hasSolutionMaterial={hasSolutionMaterial && paidMaterials.length > 0} />}
-                  {hasSolutionMaterial && <PaidMaterialChoice examId={row.id} title={previewLabel} materials={paidMaterials} />}
-                  {/* [12/14 대표] 학생용 — 이 학교의 최근 4개년 기출을 유형별로 묶은 문제집. 공개 전에는 대표 계정에만 보인다(BookletCard 가 스스로 숨는다) */}
-                  {hasDb && /고등학교$/.test(row.school) && <SimilarCard examId={row.id} school={row.school} />}
-                  {hasDb && /고등학교$/.test(row.school) && <BookletCard examId={row.id} school={row.school} grade={row.grade} examUnits={bookletExamUnits} />}
-                  {hasDb && <Link href={createHref} className="rd-get-row">
-                    <span><b>{canStartWithQuestions ? `${questionCount}문항으로 시험지 만들기` : '문항 출제 자료 확인하기'}</b><small>필요한 문항만 골라 새 시험지로</small></span>
-                    <ChevronRight size={22} aria-hidden="true" />
-                  </Link>}
-                  {!row.free_pdf_url && !hasSolutionMaterial && !hasDb && <p className="rd-get-card is-zone rd-get-text">현재 이용할 수 있는 파일을 확인 중입니다.</p>}
-                </div>
-              </ExamSide>
-              <Link href="/guide#access" className="rd-get-guide">이용 범위 안내</Link>
-            </aside>
-          </div>
-        </section>
-
-        <section className="rd-x-more" aria-labelledby="exam-more-title">
-          <div className="rd-wrap">
-            {hasMore ? <>
-              <h2 id="exam-more-title" className="rd-x-h2">{row.school}의 다른 시험지</h2>
-              <div className="rd-x-rows">
-                {relatedExams.map(item => <Link key={item.id} href={`/exam/${item.id}`} className="rd-x-row">
-                  <span><b>{item.exam_year}년 {item.grade}학년 {item.semester}학기 {item.exam_type}</b><small>{item.subject || '수학'}</small></span>
-                  <ChevronRight size={22} aria-hidden="true" />
-                </Link>)}
-                {otherYears.map(year => <Link key={year.id} href={`/exam/${year.id}`} className="rd-x-row">
-                  <span><b>{year.exam_year}년 {examName}</b><small>같은 시험, 다른 연도</small></span>
-                  <ChevronRight size={22} aria-hidden="true" />
-                </Link>)}
-              </div>
-            </> : nearbyExams.length > 0 ? <>
-              {/* 학교에 이 시험지 하나뿐일 때: 같은 지역 다른 학교의 같은 시험 */}
-              <h2 id="exam-more-title" className="rd-x-h2">{nearArea} 다른 학교의<br />{examName}</h2>
-              <p className="rd-lead">같은 시기에 치른 이웃 학교 시험지예요. 출제 범위와 난이도를 견주어 보세요.</p>
-              <div className="rd-x-rows">
-                {nearbyExams.map(item => <Link key={item.id} href={`/exam/${item.id}`} className="rd-x-row">
-                  <span><b>{item.school}</b><small>{item.exam_year}년 {examName}{item.district && item.district !== row.district ? `, ${item.district}` : ''}</small></span>
-                  <ChevronRight size={22} aria-hidden="true" />
-                </Link>)}
-              </div>
-            </> : <h2 id="exam-more-title" className="rd-x-h2">다른 기출 둘러보기</h2>}
-
-            {!hasMore && !isMock && <div className="rd-x-report">
-              <div>
-                <h3>{row.school}의 다른 시험지를 갖고 계신가요?</h3>
-                <p>시험지 사진을 보내 주시면 수식·그림까지 한글 파일로 만들어 드리고, 이 학교 페이지에도 올려 드려요.</p>
-              </div>
-              <ReportSchoolButton label="무료 타이핑 신청" className="rd-btn rd-btn-primary" />
+              {opinionExamId && questionCount ? <ExamOpinionFold examId={opinionExamId} questionCount={questionCount} initialOpinions={opinions} /> : null}
             </div>}
-
-            <div className="rd-x-links">
-              <Link href={schoolDestination(row.school)} className="rd-link">{row.school} 시험지 전체 보기</Link>
-              {relatedReport && <Link href={`/insights/${relatedReport.slug}`} className="rd-link">{relatedReport.title} 출제 동향</Link>}
-              <Link href="/schools" className="rd-link">전국 학교별 기출 보기</Link>
-            </div>
           </div>
+          {editorial && <div className="rd-xm-below">
+            <ExamEditorialArticle editorial={editorial} />
+            {opinionExamId && questionCount ? <ExamOpinionFold examId={opinionExamId} questionCount={questionCount} initialOpinions={opinions} /> : null}
+          </div>}
         </section>
 
-        {longEditorial?.similar_exams && <SimilarExams sets={longEditorial.similar_exams} />}
-        {longEditorial && <LongEditorialArticle editorial={longEditorial} />}
+        <section className="rd-x-more rd-xa-zone" aria-labelledby="exam-more-title">
+          <div className="rd-wrap">
+            <h2 id="exam-more-title" className="rd-xa-h">더 보기</h2>
+
+            <details className="rd-xa" open>
+              <summary><span><b>{moreTitle}</b><small>{moreSub}</small></span><ChevronDown size={22} aria-hidden="true" /></summary>
+              <div className="rd-xa-in">
+                {hasMore ? <div className="rd-x-rows">
+                  {relatedExams.map(item => <Link key={item.id} href={`/exam/${item.id}`} className="rd-x-row">
+                    <span><b>{item.exam_year}년 {item.grade}학년 {item.semester}학기 {item.exam_type}</b><small>{item.subject || '수학'}</small></span>
+                    <ChevronRight size={22} aria-hidden="true" />
+                  </Link>)}
+                  {otherYears.map(year => <Link key={year.id} href={`/exam/${year.id}`} className="rd-x-row">
+                    <span><b>{year.exam_year}년 {examName}</b><small>같은 시험, 다른 연도</small></span>
+                    <ChevronRight size={22} aria-hidden="true" />
+                  </Link>)}
+                </div> : nearbyExams.length > 0 ? <>
+                  {/* 학교에 이 시험지 하나뿐일 때: 같은 지역 다른 학교의 같은 시험 */}
+                  <p className="rd-xa-lead">같은 시기에 치른 이웃 학교 시험지예요. 출제 범위와 난이도를 견주어 보세요.</p>
+                  <div className="rd-x-rows">
+                    {nearbyExams.map(item => <Link key={item.id} href={`/exam/${item.id}`} className="rd-x-row">
+                      <span><b>{item.school}</b><small>{item.exam_year}년 {examName}{item.district && item.district !== row.district ? `, ${item.district}` : ''}</small></span>
+                      <ChevronRight size={22} aria-hidden="true" />
+                    </Link>)}
+                  </div>
+                </> : null}
+
+                {!hasMore && !isMock && <div className="rd-x-report">
+                  <div>
+                    <h3>{row.school}의 다른 시험지를 갖고 계신가요?</h3>
+                    <p>시험지 사진을 보내 주시면 수식·그림까지 한글 파일로 만들어 드리고, 이 학교 페이지에도 올려 드려요.</p>
+                  </div>
+                  <ReportSchoolButton label="무료 타이핑 신청" className="rd-btn rd-btn-primary" />
+                </div>}
+
+                <div className="rd-x-links">
+                  <Link href={schoolDestination(row.school)} className="rd-link">{row.school} 시험지 전체 보기</Link>
+                  {relatedReport && <Link href={`/insights/${relatedReport.slug}`} className="rd-link">{relatedReport.title} 출제 동향</Link>}
+                  <Link href="/schools" className="rd-link">전국 학교별 기출 보기</Link>
+                </div>
+              </div>
+            </details>
+
+            {similarSets && similarCount > 0 && <details className="rd-xa">
+              <summary><span><b>비슷한 문제가 나온 다른 학교 시험지</b><small>시험지 {similarCount}개 · 고난도 문항이 닮았거나 같은 풀이법이 통하는 시험지</small></span><ChevronDown size={22} aria-hidden="true" /></summary>
+              <div className="rd-xa-in"><SimilarExams sets={similarSets} bare /></div>
+            </details>}
+
+            {longEditorial && <details className="rd-xa">
+              <summary><span><b>시험 분석글</b><small>{longEditorial.title}</small></span><ChevronDown size={22} aria-hidden="true" /></summary>
+              <div className="rd-xa-in"><LongEditorialArticle editorial={longEditorial} bare /></div>
+            </details>}
+          </div>
+        </section>
       </div>
     </div>
   );

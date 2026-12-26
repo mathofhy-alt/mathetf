@@ -17,9 +17,9 @@ export interface LongEditorial {
 }
 
 // 시험지 장문 분석(10/22 대표: 내신판처럼 시험지 페이지마다, 맨 끝에 — 내신 이용자는 잘 안 읽고 검색용).
-// 접지 않고 펼쳐 둔다(숨긴 글은 검색엔진이 덜 쳐준다).
-export default function LongEditorialArticle({ editorial }: { editorial: LongEditorial }) {
-    return <section className="rd-wrap rd-se" aria-labelledby="exam-long-title">
+// [12/26 대표] 화면이 너무 길어 시험지 상세에서는 「더 보기」 접기 안에 넣는다(글은 HTML 에 그대로 남는다). bare = 바깥 틀·여백 없이 본문만.
+export default function LongEditorialArticle({ editorial, bare = false }: { editorial: LongEditorial; bare?: boolean }) {
+    return <section className={bare ? 'rd-se is-bare' : 'rd-wrap rd-se'} aria-labelledby="exam-long-title">
         <p className="rd-kicker">시험 분석 <span className="rd-x-date">{editorial.reviewedAt} 작성</span></p>
         <h2 id="exam-long-title" className="rd-x-h2">{editorial.title}</h2>
         <h3 className="rd-se-h3">핵심 요약</h3>
