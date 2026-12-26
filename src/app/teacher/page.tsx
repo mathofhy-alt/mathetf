@@ -1,4 +1,4 @@
-import {FREE_ACCESS_LABEL} from '@/lib/config';
+import {freeAccessLabel} from '@/lib/config';
 import RdAccessPolicy from '@/components/RdAccessPolicy';
 import { getSiteStats } from '@/lib/stats';
 import Link from 'next/link';
@@ -9,7 +9,7 @@ import TeacherWorkflow from '@/components/TeacherWorkflow';
 import { ChevronRight } from 'lucide-react';
 
 // 1시간마다 재검증 (문항 수·학교 수 갱신)
-export const revalidate = 3600;
+export const revalidate = 600;   // [12/26] 이용 규칙 문구가 시각에 따라 바뀐다 — 10분마다 다시 굽는다
 
 const PAGE_URL = 'https://mathetf.com/teacher';
 
@@ -49,7 +49,7 @@ const FAQ = [
     },
     {
         q: '비용이 드나요?',
-        a: FREE_ACCESS_LABEL,
+        a: freeAccessLabel(),
     },
     {
         q: '모의고사나 사관학교·경찰대 문제도 있나요?',

@@ -7,6 +7,8 @@ import RdAccessPolicy from '@/components/RdAccessPolicy';
 
 export const metadata: Metadata = { title: '수학 시험지 만들기 사용법·무료 범위·파일 형식 | 수학ETF', description: '범위 선택, 문항 편집, 저장과 다운로드까지. 학생의 오답 연습과 교사의 수업용 출제를 안내합니다.', alternates: { canonical: '/guide' } };
 
+export const revalidate = 600;   // [12/26] 이용 규칙 문구(RdAccessPolicy)가 시각에 따라 바뀐다 — 10분마다 다시 굽는다
+
 // 2026-10 새 디자인(.rd) — 스타일은 src/app/redesign.css 의 .rd .rd-gd-* / .rd-tc-*.
 // /guide#access, /guide#format, #student, #teacher 는 다른 화면에서 링크하므로 id 를 유지한다.
 const STEPS = [

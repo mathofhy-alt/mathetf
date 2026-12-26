@@ -15,7 +15,7 @@ import {unavailableDbs} from '@/lib/questions/scope';
 import { RdAnnounce, RdHomeHero, RdHomeShowcase, RdHomeStats, RdHomeFeatures, RdHomeMore, RdHomeFinale } from '@/components/home/RdHome';
 import ReportPopup from '@/components/home/ReportPopup';
 import type { WeeklyUpload } from '@/lib/home-weekly-uploads';
-import { FREE_ACCESS_LABEL } from '@/lib/config';
+import { freeAccessLabel } from '@/lib/config';
 import FeatureCards from '@/components/FeatureCards';
 import SimilarDemo from '@/components/SimilarDemo';
 import { PdfFileIcon, HwpFileIcon, DbFileIcon } from '@/components/FileIcons';
@@ -921,7 +921,7 @@ export default function HomeClient({ initialExamData, initialExamCount, thisWeek
                             <button type="button" className="rd-modal-x" aria-label="닫기" onClick={() => setSelectedDbForDetail(null)}><X size={20} /></button>
                         </div>
                         {/* 무료 기간 동안 개인DB 전량 무료(PERSONAL_DB_FREE_MODE). 종료일은 화면에 쓰지 않는다(10/7) */}
-                        <p className="rd-modal-note">시험지 만들기에서 이 회차 문항을 바로 골라 쓸 수 있어요. {FREE_ACCESS_LABEL}</p>
+                        <p className="rd-modal-note">시험지 만들기에서 이 회차 문항을 바로 골라 쓸 수 있어요. {freeAccessLabel()}</p>
                         <div className="rd-modal-body">
                             {isLoadingDetails ? (
                                 <div className="rd-qgrid" aria-label="문항 구성 불러오는 중">

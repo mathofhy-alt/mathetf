@@ -1,10 +1,10 @@
 import { QB_LIMITS } from '@/lib/qbPassConfig';
 import { Check } from 'lucide-react';
-import { FREE_ACCESS_LABEL, SAVED_EXAM_LIMIT, PERSONAL_DB_FREE_MODE } from '@/lib/config';
+import { freeAccessLabel, SAVED_EXAM_LIMIT, PERSONAL_DB_FREE_MODE } from '@/lib/config';
 
 /**
  * 2026-10 새 디자인용 이용 범위 안내 — 강사 안내(/teacher)·사용법(/guide#access) 전용.
- * 내용은 옛 AccessPolicy(아직 옛 화면에서 씀)와 같다. 무료 종료일은 쓰지 않는다(FREE_ACCESS_LABEL 그대로).
+ * 내용은 옛 AccessPolicy(아직 옛 화면에서 씀)와 같다. 무료 종료일은 쓰지 않는다(freeAccessLabel() 그대로).
  */
 export default function RdAccessPolicy({ headingId, title = '이용 범위와 파일 형식' }: { headingId: string; title?: string }) {
     const items = [
@@ -18,7 +18,7 @@ export default function RdAccessPolicy({ headingId, title = '이용 범위와 �
         <div className="rd-tc-access">
             <div className="rd-tc-access-head">
                 <h2 id={headingId} className="rd-x-h2">{title}</h2>
-                <p className="rd-tc-access-free">{PERSONAL_DB_FREE_MODE ? FREE_ACCESS_LABEL : '구매한 출제 자료와 무료 공개 자료로 시험지를 만들 수 있습니다.'}</p>
+                <p className="rd-tc-access-free">{PERSONAL_DB_FREE_MODE ? freeAccessLabel() : '구매한 출제 자료와 무료 공개 자료로 시험지를 만들 수 있습니다.'}</p>
             </div>
             <ul className="rd-tc-access-list">
                 {items.map((t) => (
