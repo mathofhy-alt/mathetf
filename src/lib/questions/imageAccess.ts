@@ -1,4 +1,5 @@
-import { passUnlimited } from '@/lib/qbPass';
+import { passUnlimited, naesinOpenFor } from '@/lib/qbPass';
+import { naesinRuleOn } from '@/lib/qbPassConfig';
 import { questionPreview } from '@/lib/bundlePolicy';
 import { requestUser } from '@/lib/requireMember';
 
@@ -34,6 +35,12 @@ export async function canSeeSolutions(): Promise<boolean> {
     } catch {
         return false;
     }
+}
+
+/** [12/26 대표] 내신 문항 그림을 줘도 되나 — 규칙이 켜진 뒤에는 이용권 회원만(lib/qbPass naesinOpenFor). 확인 실패 = 막음 */
+export async function canSeeNaesin(): Promise<boolean> {
+    if (!naesinRuleOn()) return true;
+    try { return await naesinOpenFor(await requestUser()); } catch { return false; }
 }
 
 /** 문제 XML에서 참조하는 원본만 전달한다. 해설 전용 바이너리도 응답에서 제외한다. */

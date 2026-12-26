@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isQuestionCapture, trimPreviewImages, trimQuestionImages } from './imageAccess';
+import { canSeeNaesin, isQuestionCapture, trimPreviewImages, trimQuestionImages } from './imageAccess';
+import { isNaesin } from './naesin';
 import { stripPrivate } from './privateDb';
 
 /**
@@ -30,6 +31,8 @@ export async function loadCardImages(
         withSolutions: boolean | Promise<boolean>; preview?: boolean;
         signal?: AbortSignal;
         known?: { id: string; work_status?: string | null; source_db_id?: string | null }[];
+        // [12/26 대표] 내신 문항 그림을 줘도 되나. 안 주면 이 요청의 회원으로 확인한다(canSeeNaesin). 프린트 변형처럼 규칙 밖인 곳만 true 를 넘긴다.
+        naesinOpen?: boolean | Promise<boolean>;
     },
 ): Promise<Record<string, any[]>> {
     const images: Record<string, any[]> = {};
@@ -57,6 +60,13 @@ export async function loadCardImages(
     if (privError) throw privError;
 
     const blocked = new Set<string>();
+    // [12/26 대표] 내신 = 이용권 전용 — 이용권 없는 회원에게는 내신 문항의 그림(캡쳐 주소 포함)을 내려 주지 않는다. 화면은 잠금 카드를 그린다.
+    //   미리보기(예상문제·프린트 변형)는 이번 규칙 밖이라 그대로 둔다 — 그쪽은 previewAccess 가 따로 확인한다.
+    if (!(await (opts.naesinOpen ?? (opts.preview ? true : canSeeNaesin())))) {
+        const { data: metaRows, error: metaError } = await abortable(supabase.from('questions').select('id, school, semester, work_status').in('id', ids));
+        if (metaError) throw metaError;
+        for (const r of metaRows || []) if (isNaesin(r)) blocked.add(r.id);
+    }
     if (privRows?.length) {
         const ok = new Set((await stripPrivate(privRows.filter(r => r.work_status === 'private'))).map(r => r.id));
         for (const r of privRows) if (!ok.has(r.id)) blocked.add(r.id);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Search, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Lock, Search, X } from 'lucide-react';
 import type { UserItem } from '@/types/storage';
 import { sourceCategory, sourceCategories, type SourceCategory } from '@/lib/questions/source-category';
 import MockGrid from './MockGrid';
@@ -26,7 +26,7 @@ const TAB_LABEL: Partial<Record<SourceCategory, string>> = { special: '사관·�
 
 type Group = { key: string; title: string; sub: string; sort: string; items: UserItem[] };
 
-export default function SourceCatalog({ items, selectedIds, onItemSelect, onGroupSelect, onGetViewItems, cart, cartIds, onToggleQuestion, onAddQuestions }: {
+export default function SourceCatalog({ items, selectedIds, onItemSelect, onGroupSelect, onGetViewItems, cart, cartIds, onToggleQuestion, onAddQuestions, naesinLocked, onNaesinLocked }: {
     items: UserItem[]; selectedIds: string[];
     onItemSelect: (item: UserItem) => void;
     onGroupSelect: (items: UserItem[], select: boolean) => void;
@@ -34,8 +34,11 @@ export default function SourceCatalog({ items, selectedIds, onItemSelect, onGrou
     // [10/11] 모의고사·사관경대 표에서 번호로 바로 담기 — 장바구니는 부모(page.tsx)가 가진다
     cart?: any[]; cartIds?: Set<string>;
     onToggleQuestion?: (q: any) => void; onAddQuestions?: (qs: any[]) => number | void;
+    // [12/26 대표] 내신 = 이용권 전용 — 이용권이 없으면 내신 탭은 비활성화로 보이고, 누르면 이용권 창을 연다
+    naesinLocked?: boolean; onNaesinLocked?: () => void;
 }) {
-    const [category, setCategory] = useState<SourceCategory>('school');
+    const [category, setCategory] = useState<SourceCategory>(naesinLocked ? 'national' : 'school');
+    useEffect(() => { if (naesinLocked) setCategory(c => c === 'school' ? 'national' : c); }, [naesinLocked]);   // 이용권 정보가 창보다 늦게 오는 경우
     const [search, setSearch] = useState('');
     const [region, setRegion] = useState('');
     const [district, setDistrict] = useState('');
@@ -215,7 +218,11 @@ export default function SourceCatalog({ items, selectedIds, onItemSelect, onGrou
 
     return <section className="rd-cat" aria-label="출제 자료 고르기">
         <div className="rd-seg rd-cat-tabs" role="group" aria-label="자료 종류">
-            {tabs.map(c => <button key={c.id} type="button" aria-pressed={category === c.id}
+            {tabs.map(c => naesinLocked && c.id === 'school'
+                ? <button key={c.id} type="button" aria-pressed={false} aria-disabled="true" className="is-locked" title="내신 문제는 이용권 회원 전용입니다" onClick={() => onNaesinLocked?.()}>
+                    {TAB_LABEL[c.id] || c.label}<small><Lock size={11} aria-hidden="true" />이용권 전용</small>
+                </button>
+                : <button key={c.id} type="button" aria-pressed={category === c.id}
                 onClick={() => { setCategory(c.id); resetAll(); setPendingQuery(''); }}>
                 {TAB_LABEL[c.id] || c.label}<small>{tabSubs[c.id]}</small>
             </button>)}

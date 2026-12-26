@@ -9,11 +9,11 @@ import { hasSchemaCapability } from './schemaCapabilities';
  * - 무료·1회권·시험대비권: planAccess.ts (시험대비권은 시험지·프린트 합산, 예상은 기간 중 무제한).
  * - 숫자(가격·무료 횟수)는 qbPassConfig.ts 한 곳에서 바꾼다(사용자 고민 중).
  */
-import { QB_PASS, PASS_EXAM, PASS_ONCE, PASS_SHEET, passTerm, paywallOn } from './qbPassConfig';
+import { QB_PASS, PASS_EXAM, PASS_ONCE, PASS_SHEET, passTerm, paywallOn, naesinRuleOn, naesinRuleStart } from './qbPassConfig';
 import { computeAccess, predictWindows, planFeature, type Access, type PlanCharge, type UseKind } from './planAccess';
 export { QB_PASS };
 
-export const PLAN_FEATURES = ['plan_free_exam', 'plan_free_bundle', 'plan_free_predict', 'plan_exam_exam', 'plan_exam_bundle', 'plan_exam_predict', 'plan_once_bundle', 'plan_sheet_exam', 'plan_teacher_exam'];
+export const PLAN_FEATURES = ['plan_free_exam', 'plan_free_bundle', 'plan_free_predict', 'plan_exam_exam', 'plan_exam_bundle', 'plan_exam_predict', 'plan_once_bundle', 'plan_sheet_exam', 'plan_teacher_exam', 'plan_open_exam'];
 const ADMIN_EMAIL = 'mathofhy@naver.com';
 const DAY = 86_400_000;
 
@@ -21,6 +21,9 @@ export type PassStatus = Access & {
     unlimited: boolean;          // 강사 이용권이 있거나 운영자, 또는 유료화 시작 전(누구나)
     paywall: boolean;            // 유료화가 켜졌나(QB_PAYWALL_START 이후)
     admin: boolean;
+    naesinRule: boolean;         // [12/26] 내신 = 이용권 전용 규칙이 켜졌나(NAESIN_RULE_START 이후)
+    naesinOpen: boolean;         // 내신 문항을 보고 담을 수 있나 — 규칙 전이면 누구나, 뒤에는 살아 있는 이용권(강사·시험대비권·안 쓴 1장권)·운영자
+    legacyFree: boolean;         // 규칙 전에 산 시험대비권·1장권이 살아 있다 → 그동안은 내신도 주 무료 횟수를 먼저 쓴다
     passUntil: string | null;    // 이용권 끝나는 시각(ISO)
     freePerWeek: number;
     usedThisWeek: number;
@@ -83,6 +86,43 @@ export async function passUnlimited(user: { id: string; email?: string | null })
     return !!until && until.getTime() > Date.now();
 }
 
+/** 규칙이 바뀌기 전에 산 시험대비권(기간 중)·시험지 1장권(안 쓴 것, 30일 안)이 남아 있나 */
+function legacyPlan(buys: { id?: string; item_type: string; created_at: string; plan_ends_at?: string | null }[], uses: { feature: string; qb_sheet_purchase_id?: string | null }[], now = Date.now()): boolean {
+    const start = naesinRuleStart();
+    const spent = new Set(uses.filter(u => u.feature === 'plan_sheet_exam').map(u => u.qb_sheet_purchase_id));
+    return buys.some(b => {
+        const at = Date.parse(b.created_at);
+        if (!(at < start)) return false;
+        if (b.item_type === PASS_EXAM.itemType) return (b.plan_ends_at ? Date.parse(b.plan_ends_at) : at + PASS_EXAM.days * DAY) > now;
+        if (b.item_type === PASS_SHEET.itemType) return !!b.id && !spent.has(b.id) && at + PASS_SHEET.days * DAY > now;
+        return false;
+    });
+}
+
+/**
+ * [12/26 대표] passStatus(user).naesinOpen 과 같은 값만 가볍게 — 카드 그림을 줄 때마다 부른다(passUnlimited 와 같은 이유).
+ *   ⚠ passStatus 의 naesinOpen 계산을 바꾸면 여기도 같이 바꿀 것.
+ */
+export async function naesinOpenFor(user: { id: string; email?: string | null } | null | undefined): Promise<boolean> {
+    if (!naesinRuleOn()) return true;
+    if (!user) return false;
+    if (user.email === ADMIN_EMAIL) return true;
+    const sb = createAdminClient();
+    const { data: buys, error } = await sb.from('purchased_items').select('*').eq('user_id', user.id)
+        .in('item_type', [QB_PASS.itemType, PASS_EXAM.itemType, PASS_SHEET.itemType]).order('id').limit(1000);
+    if (error) throw new Error('이용 기록을 확인하지 못했습니다.');
+    const rows = buys || [];
+    const until = passUntilFrom(rows.filter(b => b.item_type === QB_PASS.itemType));
+    if (until && until.getTime() > Date.now()) return true;
+    const rest = rows.filter(b => b.item_type !== QB_PASS.itemType);
+    if (!rest.length) return false;
+    if (computeAccess(rest, []).examUntil) return true;
+    if (!rest.some(b => b.item_type === PASS_SHEET.itemType)) return false;
+    const { data: used, error: usedError } = await sb.from('feature_usage').select('feature, created_at, qb_sheet_purchase_id').eq('user_id', user.id).eq('feature', 'plan_sheet_exam').limit(1000);
+    if (usedError) throw new Error('이용 기록을 확인하지 못했습니다.');
+    return computeAccess(rest, (used || []) as any).sheetLeft > 0;
+}
+
 export async function passStatus(user: { id: string; email?: string | null }): Promise<PassStatus> {
     const sb = createAdminClient();
     const oncePurchaseUsage = await hasSchemaCapability(sb, 'oncePurchaseUsage');
@@ -127,8 +167,12 @@ export async function passStatus(user: { id: string; email?: string | null }): P
         const nextAt = times.length >= limit ? new Date(times[times.length - limit] + 30 * DAY).toISOString() : null;
         teacherCap = { used: times.length, limit, nextAt };
     }
+    const rule = naesinRuleOn();
     return {
         ...access,
+        naesinRule: rule,
+        naesinOpen: !rule || active || user.email === ADMIN_EMAIL || !!access.examUntil || access.sheetLeft > 0,
+        legacyFree: rule && legacyPlan(other || [], uses || []),
         unlimited: active || user.email === ADMIN_EMAIL || !paywallOn(),
         paywall: paywallOn(),
         admin: user.email === ADMIN_EMAIL,

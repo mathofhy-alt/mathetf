@@ -2723,3 +2723,21 @@ a.rd-rg-name:hover { color: var(--rd-ink); }
   .rd .rd-xa .rd-x-row b { font-size: 16px; }
   .rd .rd-xa .rd-x-report .rd-btn { width: 100%; }
 }
+/* [12/26 대표] 학교 양식 = 이용권 전용 표시 */
+.rd .rd-tpl-badge{margin-left:8px;padding:2px 8px;border-radius:999px;background:var(--rd-tint);color:var(--rd-ink);font-size:12px;font-weight:600;vertical-align:1px}
+.rd .rd-tpl-lock{display:flex;align-items:center;gap:12px;margin-top:10px;padding:12px 14px;border:1px solid var(--rd-line);border-radius:14px;background:#fff}
+.rd .rd-tpl-lock p{flex:1;min-width:0;margin:0;font-size:14px;line-height:1.55;color:var(--rd-sub)}
+.rd .rd-tpl-lock p b{color:var(--rd-ink)}
+.rd .rd-tpl-lock .rd-btn{flex:none;min-height:40px;padding:0 14px;font-size:14px}
+@media (max-width:520px){.rd .rd-tpl-lock{flex-direction:column;align-items:stretch}}
+
+/* [12/26 대표] 내신 = 이용권 전용 — 잠긴 문항 칸(카드·유사 창·사다리 공용. .rd 밖에서도 쓰여 색을 직접 적는다)·잠긴 자료 탭 */
+.rd-naesin-lock{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:100%;min-height:168px;padding:20px 12px;border:1px dashed #C9D3DE;border-radius:14px;background:repeating-linear-gradient(135deg,#F6F8FA 0 12px,#EEF2F6 12px 24px);color:#5F6B78;font:inherit;cursor:pointer;text-align:center}
+.rd-naesin-lock:hover{border-color:#1B7E7A;color:#0F5552}
+.rd-naesin-lock-ic{display:grid;place-items:center;width:40px;height:40px;border-radius:999px;background:#fff;box-shadow:0 1px 3px rgba(15,23,42,.12)}
+.rd-naesin-lock b{font-size:14px;font-weight:700;color:#1F2933}
+.rd-naesin-lock small{font-size:12px}
+.rd-naesin-lock.is-small{min-height:120px;padding:14px 10px}
+.rd-naesin-lock.is-small .rd-naesin-lock-ic{width:32px;height:32px}
+.rd .rd-cat-tabs button.is-locked{color:var(--rd-sub);opacity:.72}
+.rd .rd-cat-tabs button.is-locked small{display:flex;align-items:center;justify-content:center;gap:3px;color:var(--rd-ink);font-weight:700;opacity:1}

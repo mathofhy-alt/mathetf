@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { memberOnly } from '@/lib/requireMember';
 import { createAdminClient } from '@/utils/supabase/server-admin';
-import { canSeeSolutions, trimQuestionImages } from '@/lib/questions/imageAccess';
+import { canSeeSolutions, canSeeNaesin, trimQuestionImages } from '@/lib/questions/imageAccess';
+import { isNaesin } from '@/lib/questions/naesin';
 import { stripPrivate } from '@/lib/questions/privateDb';
 import { fillImageData } from '@/lib/questions/cardImages';
 import { makeRateLimiter } from '@/lib/questions/rateLimit';
@@ -25,7 +26,7 @@ const MAX_IDS = 200;
 // [12/22] 같은 함수가 세 라우트에 복사돼 있어 lib/questions/rateLimit 로 모았다. 한도(분당 40)·기억 이름은 그대로.
 const rateLimited = makeRateLimiter('__qbyids_hits', 40);
 
-const SELECT_COLS = 'id, question_number, subject, grade, school, year, semester, difficulty, key_concepts, unit, work_status, source_db_id, question_type, question_images(question_id, id, original_bin_id, format)';   // [12/22] data 는 거른 뒤 남은 그림만 따로 읽는다(fillImageData)
+const SELECT_COLS = 'id, question_number, subject, grade, school, region, district, year, semester, difficulty, key_concepts, unit, work_status, source_db_id, question_type, question_images(question_id, id, original_bin_id, format)';   // [12/22] data 는 거른 뒤 남은 그림만 따로 읽는다(fillImageData)
 
 export async function POST(req: NextRequest) {
     const denied = await memberOnly(); if (denied) return denied;   // [10/26] 비로그인 차단
@@ -100,14 +101,14 @@ export async function POST(req: NextRequest) {
             const pick = (nbrs.get(r.id) || []).find(id => unitOf.has(id) && !used.has(id) && (!r.unit || unitOf.get(id) === r.unit));
             if (pick) { used.add(pick); picked.push(pick); }
         }
-        const [withSolutions, { data: rows, error }] = await Promise.all([
-            canSeeSolutions(),
+        const [withSolutions, naesinOk, { data: rows, error }] = await Promise.all([
+            canSeeSolutions(), canSeeNaesin(),
             picked.length ? supabase.from('questions').select(SELECT_COLS).in('id', picked) : Promise.resolve({ data: [] as any[], error: null }),
         ]);
         if (error) return NextResponse.json({ success: false, error: error.message }, { status: 500 });
         const byId = new Map((rows || []).map((r: any) => [r.id, r]));
         const data = picked.map(id => byId.get(id)).filter(Boolean)
-            .map((r: any) => ({ ...r, question_images: trimQuestionImages(r.question_images || [], withSolutions) }));
+            .map((r: any) => ({ ...r, question_images: !naesinOk && isNaesin(r) ? [] : trimQuestionImages(r.question_images || [], withSolutions) }));   // [12/26] 내신 = 이용권 전용(그림을 주지 않는다)
         try { await fillImageData(supabase, data); }
         catch (e: any) { return NextResponse.json({ success: false, error: e?.message || 'image error' }, { status: 500 }); }
         return NextResponse.json({ success: true, data, missing: baseRows.length - data.length });
@@ -118,13 +119,13 @@ export async function POST(req: NextRequest) {
         ? q.eq('source_db_id', src).eq('work_status', 'sorted').order('question_number', { ascending: true }).limit(MAX_IDS)
         : q.in('id', ids).in('work_status', ['sorted', 'private']);   // [10/7] 등록 대기(pending) 문항은 id 를 알아도 안 준다 — 시중교재가 연결 전 pending 으로 있다
     // [보안 2026-10-02] 해설 캡쳐는 로그인한 사람에게만 (이미지 API 와 같은 규칙: lib/questions/imageAccess)
-    const [withSolutions, { data: rows, error }] = await Promise.all([canSeeSolutions(), q]);
+    const [withSolutions, naesinOk, { data: rows, error }] = await Promise.all([canSeeSolutions(), canSeeNaesin(), q]);
     // 회원 전용 개인DB 문항은 쓸 수 있는 사람에게만 (10/6)
     if (error) {
         console.error('[questions/by-ids] error:', error);
         return NextResponse.json({ success: false, error: error.message }, { status: 500 });
     }
-    const data = (await stripPrivate((rows || []) as any[])).map((r: any) => ({ ...r, question_images: trimQuestionImages(r.question_images || [], withSolutions) }));
+    const data = (await stripPrivate((rows || []) as any[])).map((r: any) => ({ ...r, question_images: !naesinOk && isNaesin(r) ? [] : trimQuestionImages(r.question_images || [], withSolutions) }));   // [12/26] 내신 = 이용권 전용
     try { await fillImageData(supabase, data); }
     catch (e: any) {
         console.error('[questions/by-ids] image error:', e);

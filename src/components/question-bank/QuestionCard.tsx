@@ -3,6 +3,7 @@
 import { memo, useCallback, type DragEvent, type MutableRefObject } from 'react';
 import { Trash2, FileText, Search, ChevronUp, ChevronDown, AlertTriangle } from 'lucide-react';
 import QuestionRenderer from '@/components/QuestionRenderer';
+import NaesinLock from './NaesinLock';
 import { SUBJECT_UNITS, SUBJECTS_2015, SUBJECTS_2022 } from '@/lib/curriculum';
 
 // [12/22] page.tsx 의 카드 한 장(검색 결과·검토 공용)을 그대로 옮겨 React.memo 로 감쌌다.
@@ -50,12 +51,15 @@ export type QuestionCardProps = {
     onSolution: (q: any) => void;
     onRetryImages: (id: string) => void;
     onMoveInCart: (idx: number, dir: -1 | 1) => void;
+    /** [12/26 대표] 내신 = 이용권 전용 — 잠긴 문항(그림 대신 잠금 칸). 누르면 onLocked */
+    locked?: boolean;
+    onLocked?: () => void;
 };
 
 function QuestionCard({
     q, idx, review, inCart, picked, reviewLabel, similarCount, dragging, isLast, isAdmin, unitMove, moveOpen, moveSelRef,
     onToggleCart, onTogglePick, onDragStart, onDragOver, onDragEnd, onMoveOpen, onMoveUnit,
-    onLadder, onSimilar, onSimilarWarm, onReport, onSolution, onRetryImages, onMoveInCart,
+    onLadder, onSimilar, onSimilarWarm, onReport, onSolution, onRetryImages, onMoveInCart, locked, onLocked,
 }: QuestionCardProps) {
     const viewMode: 'search' | 'review' = review ? 'review' : 'search';
     const isSimilarReview = viewMode === 'review' && !!q._similarOf;
@@ -233,7 +237,7 @@ function QuestionCard({
 
             {/* Content */}
             <div className="p-3 bg-white flex-auto min-h-0 overflow-y-auto scrollbar-thin">
-                {q.question_images === null ? (
+                {locked ? <NaesinLock onClick={onLocked} /> : q.question_images === null ? (
                     // 이미지 로딩 중 스켈레톤
                     <div className="space-y-2 animate-pulse">
                         <div className="h-4 bg-gray-200 rounded w-3/4" />

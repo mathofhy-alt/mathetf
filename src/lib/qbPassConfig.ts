@@ -23,6 +23,12 @@ export const freeBundleOverMessage = (n: number) =>
 export const overLimitMessage = (n: number) =>
     `한 번에 ${FREE_TRIAL.questions}문항까지 받을 수 있어요. 지금 ${n}문항을 고르셨으니 ${FREE_TRIAL.questions}문항 이하로 나눠서 받아 주세요.\n(한 번에 ${FREE_TRIAL.questions}문항 넘게 받기는 강사 이용권에서만 됩니다. 1회권·시험대비권으로는 풀리지 않아요.)`;
 export const BUNDLE_KEEP_DAYS = 30;
+// [12/26 대표] 내신 = 이용권 전용이 되는 시각(아래 NAESIN_RULE_START) 뒤에는 주 무료 횟수가 없다 — 차감 순서를 말하는 문구는 전부 이 함수를 쓴다.
+export function naesinRuleOn(now = Date.now()) { return now >= naesinRuleStart(); }
+export function naesinRuleStart() { return new Date(process.env.NEXT_PUBLIC_NAESIN_RULE_START || NAESIN_RULE_START).getTime(); }
+export const examOrderCopy = () => naesinRuleOn()
+    ? '모의고사·사관·경찰대만 담은 시험지는 횟수 제한 없이 무료이고, 내신 문제나 학교 양식이 들어가면 시험대비권 → 시험지 1장권 순서로 사용'
+    : `시험지는 주 무료 ${FREE_TRIAL.exam}회 → 시험대비권 → 시험지 1장권 순서로 사용`;
 export const PASS_SHEET = { itemId: '7b0c6f2e-30da-4a5e-9c11-000000000050', itemType: 'QB_SHEET', title: '시험지 1장권', price: 2_900, days: 30 } as const;
 export const PASS_ONCE = { itemId: '7b0c6f2e-30da-4a5e-9c11-000000000001', itemType: 'QB_ONCE', title: '1회권', price: 2_900 } as const;
 export const PASS_EXAM = { itemId: '7b0c6f2e-30da-4a5e-9c11-000000000014', itemType: 'QB_EXAM', title: '시험대비권 14일', price: 9_900, days: 14, bundles: 10 } as const;
@@ -50,13 +56,13 @@ export const QB_LIMITS = {
 /**
  * [11/5 대표] 이용권 3단 — 받는 양·파일 형식으로 나눈다(가입 역할은 본인이 고르는 값이라 직업으로 못 막는다).
  */
-export const SHEET_PLAN = { id: 'sheet', name: PASS_SHEET.title, price: PASS_SHEET.price, unit: '1장', itemId: PASS_SHEET.itemId, fit: '시험지 한 장을 더 만들 때', example: '이번 주 무료 횟수를 모두 쓴 뒤 시험지를 한 장 더 저장할 때',
-    lines: [`새 시험지 1장 저장 · 최대 ${QB_LIMITS.free.questions}문항`, '한글·PDF 둘 다 · 로고 없음', `구매 후 ${PASS_SHEET.days}일 안에 사용 (이후 소멸)`, `만든 시험지는 만든 뒤 ${BUNDLE_KEEP_DAYS}일 동안 다시 받기`, '이번 주 무료 횟수를 먼저 사용 · 여러 장 구매하면 누적'] } as const;
+export const SHEET_PLAN = { id: 'sheet' as const, name: PASS_SHEET.title, price: PASS_SHEET.price, unit: '1장', itemId: PASS_SHEET.itemId, get fit() { return naesinRuleOn() ? '내신 시험지를 한 장 만들 때' : '시험지 한 장을 더 만들 때'; }, get example() { return naesinRuleOn() ? '내신 문제나 학교 양식으로 시험지를 한 장 만들 때' : '이번 주 무료 횟수를 모두 쓴 뒤 시험지를 한 장 더 저장할 때'; },
+    get lines() { return [`새 시험지 1장 저장 · 최대 ${QB_LIMITS.free.questions}문항`, '한글·PDF 둘 다 · 로고 없음', `구매 후 ${PASS_SHEET.days}일 안에 사용 (이후 소멸)`, `만든 시험지는 만든 뒤 ${BUNDLE_KEEP_DAYS}일 동안 다시 받기`, naesinRuleOn() ? '내신 문제·학교 양식 시험지에 사용 · 모의고사만 담으면 차감 없음 · 여러 장 구매하면 누적' : '이번 주 무료 횟수를 먼저 사용 · 여러 장 구매하면 누적']; } };
 export const PASS_PLANS = [
     { id: 'once', name: '1회권', price: PASS_ONCE.price, unit: '1건', itemId: PASS_ONCE.itemId, fit: '이번 한 번만 필요한 분께 맞아요', example: '내일 볼 프린트와 비슷한 문제만 풀어 보고 싶을 때',
       lines: [`프린트 변형 1건 (PDF·한글, ${BUNDLE_KEEP_DAYS}일 동안 다시 받기)`, `건당 최대 ${FREE_TRIAL.questions}문항`, '로고 없음', '사용 전 기간 제한 없음 · 시험지 만들기·예상문제에는 쓸 수 없어요'] },
     { id: 'exam', name: '시험대비권', price: PASS_EXAM.price, unit: `${PASS_EXAM.days}일`, itemId: PASS_EXAM.itemId, fit: '시험 전 2주, 시험지와 학교 프린트를 함께 준비할 때 맞아요', example: '기말 2주 전, 반별 시험지와 학교 프린트 비슷한 문제를 같이 준비할 때',
-      lines: [`시험지 만들기·프린트 변형 합쳐 ${PASS_EXAM.bundles}건 · 한글/PDF · ${BUNDLE_KEEP_DAYS}일 다시 받기 · 예상문제 제한 없음`, `시험지 최대 ${QB_LIMITS.free.questions}문항 · 프린트 건당 최대 ${FREE_TRIAL.questions}문항`, `만든 뒤 ${BUNDLE_KEEP_DAYS}일 동안 다시 받기 (추가 차감 없음)`, '로고 없음', `시험지는 주 무료 ${FREE_TRIAL.exam}회 → 시험대비권 → 시험지 1장권 순서로 사용`, '예상문제는 이용 기간 중 횟수 제한 없음 (PDF) · 건수 차감 없음', `${Math.ceil(PASS_EXAM.price / PASS_ONCE.price)}건 이상 쓰신다면 1회권보다 유리해요`] },
+      lines: [`시험지 만들기·프린트 변형 합쳐 ${PASS_EXAM.bundles}건 · 한글/PDF · ${BUNDLE_KEEP_DAYS}일 다시 받기 · 예상문제 제한 없음`, `시험지 최대 ${QB_LIMITS.free.questions}문항 · 프린트 건당 최대 ${FREE_TRIAL.questions}문항`, `만든 뒤 ${BUNDLE_KEEP_DAYS}일 동안 다시 받기 (추가 차감 없음)`, '로고 없음', examOrderCopy(), '예상문제는 이용 기간 중 횟수 제한 없음 (PDF) · 건수 차감 없음', `${Math.ceil(PASS_EXAM.price / PASS_ONCE.price)}건 이상 쓰신다면 1회권보다 유리해요`] },
     { id: 'teacher', name: '강사 이용권', price: QB_PASS.salePrice, unit: `${QB_PASS.days}일`, itemId: QB_PASS.itemId, fit: '수업 자료를 자주 만들고 고쳐 쓰는 분께 맞아요', example: '반별 시험지와 숙제를 매주 만들 때', lines: [] as string[] },
 ] as const;
 export type PassPlanId = (typeof PASS_PLANS)[number]['id'] | 'sheet';
@@ -67,6 +73,15 @@ export type PassPlanId = (typeof PASS_PLANS)[number]['id'] | 'sheet';
  */
 export const QB_PAYWALL_START = '2026-10-12T00:00:00+09:00';
 export const paywallOn = (now = Date.now()) => now >= new Date(QB_PAYWALL_START).getTime();
+
+/**
+ * [12/26 대표] 내신 = 이용권 전용으로 바뀌는 시각. 이때부터 주 무료 2회가 없어지고, 모의고사·사관·경찰대만 담은 시험지는 횟수 제한 없이 무료다.
+ *   이 시각 전에 산 시험대비권·시험지 1장권은 「주 무료 횟수 먼저」를 보고 산 것이라, 그 이용권이 살아 있는 동안은 옛 규칙(주 무료 2회)을 그대로 쓴다.
+ *   환경 변수 NEXT_PUBLIC_NAESIN_RULE_START 가 있으면 그 값을 쓴다(개발 서버 시험용 — 화면·서버가 같이 본다).
+ *   ⚠ 켜기 전에 DB 함수 save_plan_exam_item_v2 가 운영에 있어야 한다(supabase/migrations/20261226_naesin_pass_only.sql).
+ */
+export const NAESIN_RULE_START = '2026-12-27T00:00:00+09:00';   // [12/26 대표] 「적용은 오늘 저녁 12시」
+
 
 export const PLAN_COPY = {
     expired: `만든 지 ${BUNDLE_KEEP_DAYS}일이 지나 다시 받을 수 없어요.`,
