@@ -11,6 +11,7 @@ export interface FilterState {
     units: string[];
     unitKeys?: string[];   // [10/21] '과목::단원' — 있으면 검색은 이것으로 과목까지 맞춰 거른다
     concepts: string[];
+    types?: string[];      // [12/29] 고른 유형 — '과목::단원::코드'. 조건판은 단원 아래에 개념 태그 대신 유형 이름을 보여 준다
     difficulty: string[];
     // questionType removed
     subjects: string[]; // Keep for compatibility, though we prioritize units
@@ -78,6 +79,8 @@ const rememberTree = (key: string, tree: TreeNode[]) => {
     if (treeCache.size > 30) treeCache.delete(treeCache.keys().next().value as string);
 };
 const bareTag = (c: string) => c.replace(/^#/, '');
+// [12/29] 유형 목록(단원 → 유형들)은 한 번 받아 컴포넌트 밖에 둔다 — 조건판이 다시 마운트돼도 또 받지 않는다
+let typeDefsMemo: Record<string, { code: string; name: string; offcur: boolean }[]> | null = null;
 
 export default function FilterSidebar({ selectedDbIds, purchasedDbs, onFilterChange, initialFilters }: FilterSidebarProps) {
     const [treeData, setTreeData] = useState<TreeNode[]>(() => buildDefaultTree());
@@ -89,7 +92,20 @@ export default function FilterSidebar({ selectedDbIds, purchasedDbs, onFilterCha
     //   이름만으로 고르면 미적분I 을 눌러도 미적분II 가 반쯤 켜지고 검색에도 섞였다(대표 지적).
     //   옛 저장본(initialFilters.units)은 이름뿐이라 그대로 두고 모든 과목에 걸린다(isUnitOn 의 두 번째 조건).
     const [selectedUnits, setSelectedUnits] = useState<string[]>(initialFilters?.unitKeys || initialFilters?.units || []);
-    const [selectedConcepts, setSelectedConcepts] = useState<string[]>(initialFilters?.concepts || []);
+    // [12/29 대표] 단원 아래 목록은 개념 태그가 아니라 유형 이름이다. 태그는 더 보여 주지 않으므로, 예전에 저장된 태그 선택은 이어받지 않는다
+    //   (화면에 안 보이는 조건이 검색에 남으면 풀 방법이 없다).
+    const [selectedConcepts, setSelectedConcepts] = useState<string[]>([]);
+    const [selectedTypes, setSelectedTypes] = useState<string[]>(initialFilters?.types || []);
+    const [typeDefs, setTypeDefs] = useState<Record<string, { code: string; name: string; offcur: boolean }[]>>(() => typeDefsMemo || {});
+    useEffect(() => {
+        if (typeDefsMemo) return;
+        let alive = true;
+        fetch('/api/questions/type-defs').then(r => r.ok ? r.json() : null).then(j => {
+            if (j?.success && j.data) { typeDefsMemo = j.data; if (alive) setTypeDefs(j.data); }
+        }).catch(() => {});
+        return () => { alive = false; };
+    }, []);
+    const typeKey = (subject: string, unit: string, code: string) => `${subject}::${unit}::${code}`;
     const [selectedDifficulty, setSelectedDifficulty] = useState<string[]>(initialFilters?.difficulty || []); // Strings "1".."10"
     const [keywordInput, setKeywordInput] = useState('');
     const [activeKeywords, setActiveKeywords] = useState<string[]>(initialFilters?.keywords || []);
@@ -269,12 +285,13 @@ export default function FilterSidebar({ selectedDbIds, purchasedDbs, onFilterCha
             units: Array.from(new Set(selectedUnits.map(k => k.includes('::') ? k.split('::')[1] : k))),
             unitKeys: selectedUnits.every(k => k.includes('::')) ? selectedUnits : undefined,
             concepts: selectedConcepts.map(c => c.startsWith('#') ? c : `#${c}`), // DB는 #태그 형식으로 저장
+            types: selectedTypes,
             difficulty: selectedDifficulty,
             subjects: selectedSubjects,
             keywords: activeKeywords,
             includeOffCurriculum, curriculum, ...(initialFilters?.mockSlug?{mockSlug:initialFilters.mockSlug}:{}),
         });
-    }, [selectedSubjects, selectedUnits, selectedConcepts, selectedDifficulty, activeKeywords, includeOffCurriculum, curriculum]);
+    }, [selectedSubjects, selectedUnits, selectedConcepts, selectedTypes, selectedDifficulty, activeKeywords, includeOffCurriculum, curriculum]);
 
     const unitKey = (subject: string, unit: string) => `${subject}::${unit}`;
     const isUnitOn = (subject: string, unit: string) => selectedUnits.includes(unitKey(subject, unit)) || selectedUnits.includes(unit);
@@ -358,7 +375,7 @@ export default function FilterSidebar({ selectedDbIds, purchasedDbs, onFilterCha
                         {CURRICULA.map((c) => (
                             <button
                                 key={c.id}
-                                aria-pressed={curriculum===c.id} onClick={() => {setCurriculum(c.id);setSelectedSubjects([]);setSelectedUnits([]);setSelectedConcepts([]);}}
+                                aria-pressed={curriculum===c.id} onClick={() => {setCurriculum(c.id);setSelectedSubjects([]);setSelectedUnits([]);setSelectedConcepts([]);setSelectedTypes([]);}}
                                 className={`flex-1 text-[12px] md:text-[11px] font-bold py-1.5 rounded-md transition-colors ${curriculum === c.id ? 'bg-white text-[#1B7E7A] shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                             >
                                 {c.label.replace(' 교육과정', '')}
@@ -442,8 +459,8 @@ export default function FilterSidebar({ selectedDbIds, purchasedDbs, onFilterCha
                                             {node.unitNodes.map(uNode => {
                                                 const isUnitSelected = isUnitOn(node.subject, uNode.name);
                                                 // [12/22] 거르기에 가려진 태그라도 골라 둔 것이면 같이 보여 준다 — 안 보이는 태그가 검색 조건에 남아 있으면 풀 방법이 없다
-                                                const hiddenPicked = (uNode.allConcepts || []).filter(c => selectedConcepts.includes(c) && !uNode.concepts.includes(c));
-                                                const shownConcepts = hiddenPicked.length ? [...uNode.concepts, ...hiddenPicked] : uNode.concepts;
+                                                // [12/29 대표] 단원 아래에는 유형 이름을 보여 준다(개념 태그 아님). 교과외 유형은 「교과외 문항 포함」을 켰거나 이미 골라 둔 것만
+                                                const shownTypes = (typeDefs[uNode.name] || []).filter(t => !t.offcur || includeOffCurriculum || selectedTypes.includes(typeKey(node.subject, uNode.name, t.code)));
 
                                                 return (
                                                     <div key={uNode.name} className="space-y-1">
@@ -474,7 +491,7 @@ export default function FilterSidebar({ selectedDbIds, purchasedDbs, onFilterCha
                                                                     )}
                                                                 </button>
                                                             </div>
-                                                            {shownConcepts.length > 0 && (
+                                                            {shownTypes.length > 0 && (
                                                                 <button
                                                                     onClick={() => {
                                                                         setTreeData(prev => prev.map(n => n.subject === node.subject ? {
@@ -489,25 +506,29 @@ export default function FilterSidebar({ selectedDbIds, purchasedDbs, onFilterCha
                                                             )}
                                                         </div>
 
-                                                        {/* Level 3: Tags List */}
-                                                        {uNode.isExpanded && shownConcepts.length > 0 && (
+                                                        {/* Level 3: 유형 목록 */}
+                                                        {uNode.isExpanded && shownTypes.length > 0 && (
                                                             <div className="pl-5 space-y-1 border-l border-slate-50 ml-1.5 mb-2">
-                                                                {shownConcepts.map(concept => (
-                                                                    <label key={concept} className="flex items-center gap-2 cursor-pointer group py-0.5">
-                                                                        <div className={`w-3 h-3 border rounded flex items-center justify-center transition-colors ${selectedConcepts.includes(concept) ? 'bg-[#3AADA9] border-[#3AADA9]' : 'border-slate-200 group-hover:border-[#6CC3BF]'}`}>
-                                                                            {selectedConcepts.includes(concept) && <Check size={8} className="text-white" />}
+                                                                {shownTypes.map(t => {
+                                                                    const k = typeKey(node.subject, uNode.name, t.code);
+                                                                    const on = selectedTypes.includes(k);
+                                                                    return (
+                                                                    <label key={k} className="flex items-center gap-2 cursor-pointer group py-0.5">
+                                                                        <div className={`w-3 h-3 shrink-0 border rounded flex items-center justify-center transition-colors ${on ? 'bg-[#3AADA9] border-[#3AADA9]' : 'border-slate-200 group-hover:border-[#6CC3BF]'}`}>
+                                                                            {on && <Check size={8} className="text-white" />}
                                                                         </div>
                                                                         <input
                                                                             type="checkbox"
                                                                             className="hidden"
-                                                                            checked={selectedConcepts.includes(concept)}
-                                                                            onChange={() => toggleSelection(selectedConcepts, concept, setSelectedConcepts)}
+                                                                            checked={on}
+                                                                            onChange={() => toggleSelection(selectedTypes, k, setSelectedTypes)}
                                                                         />
-                                                                        <span className={`text-[12px] md:text-[11px] ${selectedConcepts.includes(concept) ? 'text-[#1B7E7A] font-medium' : 'text-slate-500'}`}>
-                                                                            #{concept.replace(/^#+/, '')}
+                                                                        <span className={`text-[12px] md:text-[11px] ${on ? 'text-[#1B7E7A] font-medium' : 'text-slate-500'}`}>
+                                                                            {t.name}{t.offcur && <span className="ml-1 text-[9px] font-bold text-amber-700">교과외</span>}
                                                                         </span>
                                                                     </label>
-                                                                ))}
+                                                                    );
+                                                                })}
                                                             </div>
                                                         )}
                                                     </div>

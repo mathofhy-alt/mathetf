@@ -184,7 +184,21 @@ export async function POST(req: NextRequest) {
         // 고급 필터
         if (advancedFilters) {
             const unitKeys: string[] = Array.isArray(advancedFilters.unitKeys) ? advancedFilters.unitKeys.filter((k: unknown) => typeof k === 'string' && k.includes('::')) : [];
-            if (unitKeys.length > 0) {
+            // [12/29 대표] 조건판이 단원 아래에 개념 태그 대신 유형 이름을 보여 준다 → 고른 유형('과목::단원::코드')으로 거른다.
+            //   유형 코드는 단원마다 T01 부터 다시 시작하므로 단원과 짝으로 본다. 유형 열(type_code)은 question_bank_typed 가 주는 열이라 그 길에서만 건다.
+            //   단원 전체를 고른 것과 다른 단원의 유형을 고른 것은 「또는」으로 합친다(따로 걸면 서로를 지워 0건이 된다). 같은 단원을 둘 다 골랐으면 유형이 이긴다.
+            const typeKeys: string[] = typed && Array.isArray(advancedFilters.types)
+                ? advancedFilters.types.filter((k: unknown) => typeof k === 'string' && /^[^:"\\]+::[^:"\\]+::[A-Z]\d{1,3}$/.test(k)).slice(0, 200) : [];
+            if (typeKeys.length > 0) {
+                const q = (v: string) => `"${v.replace(/["\\]/g, '')}"`;
+                const byUnit = new Map<string, string[]>();
+                for (const k of typeKeys) { const [s, u, c] = k.split('::'); byUnit.set(`${s}::${u}`, [...(byUnit.get(`${s}::${u}`) || []), c]); }
+                const clauses = Array.from(byUnit, ([su, codes]) => { const [s, u] = su.split('::'); return `and(subject.in.(${sameSeatSubjects(s).map(q).join(',')}),unit.eq.${q(u)},type_code.in.(${Array.from(new Set(codes)).join(',')}))`; });
+                const bySubject = new Map<string, string[]>();
+                for (const k of unitKeys) { if (byUnit.has(k)) continue; const [s, u] = k.split('::'); bySubject.set(s, [...(bySubject.get(s) || []), u]); }
+                for (const [s, us] of Array.from(bySubject)) clauses.push(`and(subject.in.(${sameSeatSubjects(s).map(q).join(',')}),unit.in.(${us.map(q).join(',')}))`);
+                query = query.or(clauses.join(','));
+            } else if (unitKeys.length > 0) {
                 // [10/21] 같은 이름 단원(도함수의활용·정적분의활용 — 미적분I·미적분II·수학II)이 다른 과목에서 섞이지 않게 과목까지 맞춘다
                 const q = (v: string) => `"${v.replace(/["\\]/g, '')}"`;
                 const bySubject = new Map<string, string[]>();

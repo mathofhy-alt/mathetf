@@ -303,7 +303,7 @@ export default function QuestionBankPage() {
             .catch(() => { });
     }, [resumeWanted]);
     const [filterState, setFilterState] = useState<any>(null); // Store filters locally for manual search
-    const activeFilterCount = ['subjects', 'units', 'concepts', 'difficulty', 'keywords'].reduce(
+    const activeFilterCount = ['subjects', 'units', 'concepts', 'types', 'difficulty', 'keywords'].reduce(
         (count, key) => count + (Array.isArray(filterState?.[key]) ? filterState[key].length : 0), 0
     ) + (filterState?.mockSlug ? 1 : 0);
     // Derived for legacy support or convenience if needed, but mainly use IDs
