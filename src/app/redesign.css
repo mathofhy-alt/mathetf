@@ -2741,3 +2741,15 @@ a.rd-rg-name:hover { color: var(--rd-ink); }
 .rd-naesin-lock.is-small .rd-naesin-lock-ic{width:32px;height:32px}
 .rd .rd-cat-tabs button.is-locked{color:var(--rd-sub);opacity:.72}
 .rd .rd-cat-tabs button.is-locked small{display:flex;align-items:center;justify-content:center;gap:3px;color:var(--rd-ink);font-weight:700;opacity:1}
+
+
+/* [12/29 대표] 폰 문제은행 — 위 고정 영역이 화면 절반을 차지해 문제가 너무 아래에서 시작한다.
+   안내 줄(사용법·보관함·이용권…)은 네 줄로 접히던 것을 옆으로 미는 한 줄로, 단계 줄은 높이를 줄인다. 내용은 하나도 빼지 않는다. */
+@media (max-width: 767px) {
+  [data-question-bank].rd .qb-context { flex-wrap: nowrap !important; overflow-x: auto; overflow-y: hidden; white-space: nowrap; padding: 6px 14px !important; gap: 14px !important; scrollbar-width: none; }
+  [data-question-bank].rd .qb-context::-webkit-scrollbar { display: none; }
+  [data-question-bank].rd .qb-context > * { flex: 0 0 auto !important; margin-left: 0 !important; }
+  [data-question-bank].rd .qb-context > [role="status"], [data-question-bank].rd .qb-context > .rd-qb-ctxpass { order: -1; }
+  [data-question-bank].rd .qb-context details > p { position: fixed !important; top: 112px !important; left: 12px !important; right: 12px; width: auto !important; white-space: normal; }
+  [data-question-bank].rd .qb-steps > button { padding: 8px 4px; }
+}
