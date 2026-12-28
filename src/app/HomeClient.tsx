@@ -15,7 +15,6 @@ import {unavailableDbs} from '@/lib/questions/scope';
 import { RdAnnounce, RdHomeHero, RdHomeShowcase, RdHomeStats, RdHomeFeatures, RdHomeMore, RdHomeFinale } from '@/components/home/RdHome';
 import ReportPopup from '@/components/home/ReportPopup';
 import type { WeeklyUpload } from '@/lib/home-weekly-uploads';
-import { freeAccessLabel } from '@/lib/config';
 import FeatureCards from '@/components/FeatureCards';
 import SimilarDemo from '@/components/SimilarDemo';
 import { PdfFileIcon, HwpFileIcon, DbFileIcon } from '@/components/FileIcons';
@@ -921,7 +920,8 @@ export default function HomeClient({ initialExamData, initialExamCount, thisWeek
                             <button type="button" className="rd-modal-x" aria-label="닫기" onClick={() => setSelectedDbForDetail(null)}><X size={20} /></button>
                         </div>
                         {/* 무료 기간 동안 개인DB 전량 무료(PERSONAL_DB_FREE_MODE). 종료일은 화면에 쓰지 않는다(10/7) */}
-                        <p className="rd-modal-note">시험지 만들기에서 이 회차 문항을 바로 골라 쓸 수 있어요. {freeAccessLabel()}</p>
+                        {/* [12/29 대표] 여기에 요금 안내 전문(freeAccessLabel)을 붙였더니 폰에서 창을 다 채워 문항 구성이 안 보였다 — 한 줄만 */}
+                        <p className="rd-modal-note">시험지 만들기에서 이 회차 문항을 골라 쓸 수 있어요. 모의고사·사관·경찰대 문항은 무료, 내신 문항은 이용권 회원 전용이에요.</p>
                         <div className="rd-modal-body">
                             {isLoadingDetails ? (
                                 <div className="rd-qgrid" aria-label="문항 구성 불러오는 중">
