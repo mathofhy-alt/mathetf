@@ -5,6 +5,7 @@ import { openPdfLimit } from '@/components/PdfLimitModal';
 import React, { useState, useEffect, useMemo } from 'react';
 import { FileItem, unpackHomeRow } from '../lib/data';
 import { matchesCatalogSearch } from '@/lib/catalog-search';
+import { bookletEnabled } from '@/lib/booklet/config';
 import { FileText, Download, X, User as UserIcon, ChevronRight, Info, List, AlertTriangle, Search, Loader2, Check, ArrowUpRight, ShoppingCart } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import { User } from '@supabase/supabase-js';
@@ -782,49 +783,51 @@ export default function HomeClient({ initialExamData, initialExamCount, thisWeek
                             {activeSearch.length>=2&&!searchComplete&&catalogState!=='ready'&&searchedCatalog?.status!=='error' ? <p role="status" className="rd-empty">전체 자료에서 학교명을 검색하고 있습니다.</p> : currentItems.length > 0 ? currentItems.map((group, idx) => {
                                 const viewHref = group.files.pdfSol ? `/exam/${group.files.pdfSol.id}` : `/school/${encodeURIComponent(group.school)}`;
                                 const freeSt = group.files.pdfSol ? dlState[freePdfDownloadKey(group.files.pdfSol.id)] : undefined;
+                                // [12/29 대표] 한 줄 카드(옆으로 길고 낮게, 한 화면에 많이) + 유형 문제집 단추
+                                const hasBracket = group.title.includes(']');
+                                const detailFull = hasBracket ? group.title.split(']')[1].trim() : '';
+                                const detail = group.subject && detailFull.endsWith(group.subject) ? detailFull.slice(0, -group.subject.length).trim() : detailFull;
+                                const isAdmin = user?.email === 'mathofhy@naver.com';
+                                const isMock = group.examType === '모의고사' || group.examType === '수능';
+                                const showBooklet = bookletEnabled() && !isMock && !!group.region && hasBracket;
+                                const paidBtn = (f: any, name: string, tour?: string) => {
+                                    const owned = checkAccess(f.id), inCart = cartItemIds.has(f.id), st = dlState[f.id];
+                                    return <button data-tour={tour} onClick={() => owned ? handleDownload(f) : handleAddToCart(f)} className={`rd-er-price ${inCart && !owned ? 'is-in-cart' : ''}`}>
+                                        {st === 'loading' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : owned ? <><Download size={13} aria-hidden="true" /><strong>{name} {st === 'done' ? '받음' : '받기'}</strong></> : inCart ? <strong>{name} 담김</strong> : <><span>{name}</span><strong>{f.price.toLocaleString()}원</strong></>}
+                                    </button>;
+                                };
                                 return (
-                                <article key={group.key} data-tour={idx === 0 ? 'exam-card' : undefined} className="rd-exam">
-                                    <div className="rd-exam-top">
-                                        <div className="rd-exam-title">
-                                            {group.title.includes(']') ? <>
-                                                {/* 학교명 앞 지역은 항상 표시(2026-09-08 사장님 지정, 동명이교 구분) */}
-                                                {(group.region || group.district) && <span className="rd-exam-region">{`${group.region || ''} ${group.district || ''}`.trim()}</span>}
-                                                <Link href={viewHref} className="rd-exam-school" title="문제 미리보기 보기">{group.school}</Link>
-                                                <span className="rd-exam-detail">{group.title.split(']')[1].trim()}</span>
-                                            </> : <span className="rd-exam-school">{group.title}</span>}
-                                        </div>
-                                        <div className="rd-exam-meta">
-                                            {group.isVerified && <span className="rd-badge">검수 완료</span>}
-                                            <span>{group.date}</span>
-                                            <span>{group.uploader === 'mathofhy' || group.uploader === 'Anonymous' ? '수학ETF팀' : group.uploader}</span>
-                                            {Object.values(group.files).some((f:any)=>f?.hasPreview) && <span>미리보기 공개</span>}
-                                            {user && <button onClick={(e) => handleReportClick(e, group)} className="rd-text-btn rd-quiet"><AlertTriangle size={11} aria-hidden="true" /> 신고</button>}
-                                            {user?.email === 'mathofhy@naver.com' && <button onClick={(e) => handleVerifyAdmin(e, group)} className="rd-text-btn">{group.isVerified ? '인증 취소' : '관리자 인증'}</button>}
-                                        </div>
+                                <article key={group.key} data-tour={idx === 0 ? 'exam-card' : undefined} className="rd-er">
+                                    <span className={`rd-er-subj ${group.subject ? '' : 'is-none'}`}>{group.subject}</span>
+                                    <div className="rd-er-id">
+                                        <span className="rd-er-line">
+                                            <Link href={viewHref} className="rd-er-school" title="시험지 보기">{hasBracket ? group.school : group.title}</Link>
+                                            {/* 학교명 옆 지역은 항상 표시(2026-09-08 사장님 지정, 동명이교 구분) */}
+                                            {hasBracket && (group.region || group.district) && <span className="rd-er-region">{`${group.region || ''} ${group.district || ''}`.trim()}</span>}
+                                        </span>
+                                        <span className="rd-er-sub">
+                                            {detail && <span className="rd-er-detail">{detail}</span>}
+                                            {group.files.db && <button type="button" onClick={(e) => { e.stopPropagation(); fetchDbDetails(group.files.db!); }} className="rd-er-mini">문항 구성</button>}
+                                            {user && <button onClick={(e) => handleReportClick(e, group)} className="rd-er-mini">신고</button>}
+                                            {isAdmin && <button onClick={(e) => handleVerifyAdmin(e, group)} className="rd-er-mini">{group.isVerified ? '인증 취소' : '관리자 인증'}</button>}
+                                            {isAdmin && group.files.raw && <button onClick={() => handleDownload(group.files.raw!)} className="rd-er-mini">원본</button>}
+                                        </span>
                                     </div>
-                                    <div className="rd-exam-actions">
-                                        <Link href={viewHref} className="rd-chip">시험지 보기</Link>
+                                    <div className="rd-er-acts">
                                         {group.files.pdfSol?.hasFreePdf ? (
-                                            <button data-free-pdf="true" onClick={() => handleFreeDownload(group.files.pdfSol!)} disabled={freeSt === 'loading'} title={user ? '해설 없는 문제 PDF 무료 다운로드' : '회원가입하면 문제 PDF 무료'} className={`rd-chip rd-chip-accent ${freeSt === 'done' ? 'is-done' : ''}`}>
+                                            <button data-free-pdf="true" onClick={() => handleFreeDownload(group.files.pdfSol!)} disabled={freeSt === 'loading'} title={user ? '해설 없는 문제 PDF 무료 다운로드' : '회원가입하면 문제 PDF 무료'} className={`rd-er-btn rd-er-free ${freeSt === 'done' ? 'is-done' : ''}`}>
                                                 {freeSt === 'loading' ? <><Loader2 size={14} className="animate-spin" aria-hidden="true" />받는 중</> : freeSt === 'done' ? <><Check size={14} aria-hidden="true" />받았어요</> : <><Download size={14} aria-hidden="true" />문제 PDF 무료</>}
                                             </button>
-                                        ) : <button type="button" data-free-pdf="pending" disabled className="rd-chip" title="이 자료의 무료 문제 PDF는 아직 준비되지 않았습니다.">문제 PDF 준비 중</button>}
-                                        {group.files.db && <button type="button" disabled={!!unavailableDbs[group.files.db.id]} onClick={()=>router.push(`/question-bank?material=${group.files.db!.id}&origin=home`)} className="rd-chip">{unavailableDbs[group.files.db.id] ? '문항 연결 준비 중' : '문항 골라 출제'}</button>}
+                                        ) : <button type="button" data-free-pdf="pending" disabled className="rd-er-btn rd-er-free" title="이 자료의 무료 문제 PDF는 아직 준비되지 않았습니다.">PDF 준비 중</button>}
+                                        {group.files.db && <button type="button" disabled={!!unavailableDbs[group.files.db.id]} onClick={()=>router.push(`/question-bank?material=${group.files.db!.id}&origin=home`)} title="이 시험지 문항으로 시험지 만들기" className="rd-er-btn rd-er-make">{unavailableDbs[group.files.db.id] ? '연결 준비 중' : '문항 골라 출제'}</button>}
+                                        {showBooklet && <Link href={`/booklet#${encodeURIComponent(group.school)}`} title="이 학교 기출을 단원·유형별로 묶은 문제집 만들기" className="rd-er-btn rd-er-book">유형 문제집<ArrowUpRight size={14} aria-hidden="true" /></Link>}
                                     </div>
-                                    {(group.files.pdfSol || group.files.hwpSol || group.files.db || (user?.email === 'mathofhy@naver.com' && group.files.raw)) && <div className="rd-exam-more">
-                                        {(group.files.pdfSol || group.files.hwpSol) && <span className="rd-paid-row">
-                                        <span className="rd-paid-cap">문제+해설 원본</span>
-                                        {group.files.pdfSol && <button data-tour={idx === 0 ? 'pdf-download' : undefined} onClick={() => checkAccess(group.files.pdfSol!.id) ? handleDownload(group.files.pdfSol!) : handleAddToCart(group.files.pdfSol!)} className={`rd-paid ${cartItemIds.has(group.files.pdfSol.id) ? 'is-in-cart' : ''}`}>
-                                            {dlState[group.files.pdfSol.id] === 'loading' ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : checkAccess(group.files.pdfSol.id) ? <Download size={16} aria-hidden="true" /> : <ShoppingCart size={16} aria-hidden="true" />}
-                                            {checkAccess(group.files.pdfSol.id) ? (dlState[group.files.pdfSol.id] === 'done' ? 'PDF 받았어요' : 'PDF 받기') : cartItemIds.has(group.files.pdfSol.id) ? 'PDF 담김' : <>PDF <b>{group.files.pdfSol.price.toLocaleString()}원</b></>}
-                                        </button>}
-                                        {group.files.hwpSol && <button onClick={() => checkAccess(group.files.hwpSol!.id) ? handleDownload(group.files.hwpSol!) : handleAddToCart(group.files.hwpSol!)} className={`rd-paid ${cartItemIds.has(group.files.hwpSol.id) ? 'is-in-cart' : ''}`}>
-                                            {dlState[group.files.hwpSol.id] === 'loading' ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : checkAccess(group.files.hwpSol.id) ? <Download size={16} aria-hidden="true" /> : <ShoppingCart size={16} aria-hidden="true" />}
-                                            {checkAccess(group.files.hwpSol.id) ? (dlState[group.files.hwpSol.id] === 'done' ? '한글 받았어요' : '한글 파일 받기') : cartItemIds.has(group.files.hwpSol.id) ? '한글 담김' : <>한글 <b>{group.files.hwpSol.price.toLocaleString()}원</b></>}
-                                        </button>}
-                                        </span>}
-                                        {group.files.db && <button type="button" onClick={(e) => { e.stopPropagation(); fetchDbDetails(group.files.db!); }} className="rd-text-btn">문항 구성 보기</button>}
-                                        {user?.email === 'mathofhy@naver.com' && group.files.raw && <button onClick={() => handleDownload(group.files.raw!)} className="rd-text-btn">원본</button>}
+                                    {(group.files.pdfSol || group.files.hwpSol) && <div className="rd-er-buy" role="group" aria-label="문제+해설 원본 구매">
+                                        <span className="rd-er-cap">문제+해설 원본</span>
+                                        <div className="rd-er-seg">
+                                            {group.files.pdfSol && paidBtn(group.files.pdfSol, 'PDF', idx === 0 ? 'pdf-download' : undefined)}
+                                            {group.files.hwpSol && paidBtn(group.files.hwpSol, '한글')}
+                                        </div>
                                     </div>}
                                 </article>
                             ); }) : (
