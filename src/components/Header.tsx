@@ -122,39 +122,24 @@ export default function Header({ user: propUser, purchasedPoints: propPurchased,
         }
     };
 
-    // [10/17] 홈에서 '내신기출'을 누르면 같은 홈으로 가서 아무 변화가 없었다(Clarity 헛클릭 7회/3일) → 아래 '전국 학교 기출' 목록으로 내려 준다
-    const toCatalog = (e: React.MouseEvent, href: string) => {
-        if (href !== '/' || pathname !== '/') return;
-        const el = document.getElementById('catalog');
-        if (!el) return;
-        e.preventDefault();
-        // 모바일 메뉴가 펼쳐진 채로 위치를 재면 메뉴가 닫히며 그 높이만큼 지나친다(390px 실측 744px) → 닫힌 뒤에 스크롤
-        setMobileMenuOpen(false);
-        window.setTimeout(() => {
-            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            el.focus({ preventScroll: true });
-        }, 60);
-    };
-
+    // [12/29] 묶음은 아래 항목 어느 화면에 있어도 켜진다(기출문제 = 내신기출·유형 문제집)
+    const navOn = (item: { href: string; children?: { href: string }[] }) => [item.href, ...(item.children || []).map(c => c.href)].some(h => activePath === h || activePath.startsWith(h + '/'));
     type NavChild = { href: string; label: string; badge?: string; desc?: string };
     type NavItem = { href: string; label: string; badge?: string; children?: NavChild[] };
     const navItems: NavItem[] = [
-        // [12/19 대표] 학생용 유형 문제집을 내신기출 아래에(시험지 만들기 아래 세 개와 같은 모양).
-        bookletEnabled() || isAdmin ? { href: '/', label: '내신기출', children: [
-            { href: '/', label: '내신기출', desc: '학교별 기출 시험지 찾기' },
+        // [12/29 대표] 묶음 이름과 첫 항목 이름이 같아(내신기출 › 내신기출) 묶음이 제목처럼 보이고 아래 항목만 메뉴로 읽혔다.
+        //   → 묶음 이름을 따로 짓는다. 묶음 이름을 누르면 첫 항목으로 간다(기출문제 → 내신기출, 문제은행 → 시험지 출제).
+        //   내신기출은 홈에서 떼어 /naesin 으로 옮겼다(로고 = 홈).
+        bookletEnabled() || isAdmin ? { href: '/naesin', label: '기출문제', children: [
+            { href: '/naesin', label: '내신기출', desc: '학교별 기출 시험지 찾기·내려받기' },
             { href: '/booklet', label: '우리 학교 유형 문제집', desc: '우리 학교 4년 기출을 단원·유형별 PDF로' },
-        ] } : { href: '/', label: '내신기출' },
+        ] } : { href: '/naesin', label: '내신기출' },
         ...(storeEnabled() || isAdmin ? [{ href: '/store', label: '서점' }] : []),
         {
-            // [2026-09-08] '시험지 출제' 자식을 뺐다 — 부모와 같은 /question-bank 라 한 화면에
-            //   같은 곳으로 가는 링크가 두 줄이었다(외부 감사 지적). 부모는 데스크톱·모바일 모두
-            //   실제 Link 라 도달성 손실은 없다.
-            // [10/7] 펼침 메뉴에 '시험지 만들기'도 넣고 한 줄 설명을 붙인다 — 아래 두 개만 메뉴처럼 보이고
-            //   정작 시험지 만들기는 제목처럼 보였다(사용자). 설명이 있어 같은 곳 링크 두 줄과는 구분된다.
-            href: '/question-bank', label: '시험지 만들기', children: [
-                { href: '/question-bank', label: '시험지 만들기', desc: '기출 문항을 골라 한글 파일로' },
-                { href: '/predict', label: '예상문제 뽑기', desc: '학교·시험 범위로 예상문제 세트' },
+            href: '/question-bank', label: '문제은행', children: [
+                { href: '/question-bank', label: '시험지 출제', desc: '기출 문항을 골라 한글 파일로' },
                 { href: '/print-transform', label: '학교프린트 변형', desc: '프린트 문제와 같은 유형의 기출 찾기' },
+                { href: '/predict', label: '예상문제 뽑기', desc: '학교·시험 범위로 예상문제 세트' },
             ]
         },
         {
@@ -184,7 +169,7 @@ export default function Header({ user: propUser, purchasedPoints: propPurchased,
                         <nav className="rd-nav hidden lg:flex" aria-label="주 메뉴">
                             {navItems.map(item => item.children ? (
                                 <div key={item.href} className="relative group">
-                                    <Link href={item.href} aria-current={(item.href==='/'?pathname==='/':activePath.startsWith(item.href))?'page':undefined} className="rd-nav-link">
+                                    <Link href={item.href} aria-current={navOn(item)?'page':undefined} className="rd-nav-link">
                                         {item.label}
                                         
                                         <ChevronDown size={14} className="rd-nav-caret" aria-hidden="true" />
@@ -202,7 +187,7 @@ export default function Header({ user: propUser, purchasedPoints: propPurchased,
                                     </div>
                                 </div>
                             ) : (
-                                <Link key={item.href} href={item.href} onClick={e => toCatalog(e, item.href)} aria-current={(item.href==='/'?pathname==='/':activePath.startsWith(item.href))?'page':undefined} className="rd-nav-link">
+                                <Link key={item.href} href={item.href} aria-current={navOn(item)?'page':undefined} className="rd-nav-link">
                                     {item.label}
                                     
                                 </Link>
@@ -314,7 +299,7 @@ export default function Header({ user: propUser, purchasedPoints: propPurchased,
                         {navItems.map(item => (
                             <div key={item.href}>
                                 <Link
-                                    href={item.href} onClick={e => toCatalog(e, item.href)} aria-current={(item.href==='/'?pathname==='/':activePath.startsWith(item.href))?'page':undefined}
+                                    href={item.href} aria-current={navOn(item)?'page':undefined}
                                     className={`rd-m-link ${pathname === item.href ? 'is-on' : ''}`}
                                 >
                                     {item.label}
@@ -322,7 +307,7 @@ export default function Header({ user: propUser, purchasedPoints: propPurchased,
                                 </Link>
                                 {item.children && (
                                     <div className="rd-m-sub">
-                                        {item.children.filter(c => c.href !== item.href).map(c => (   /* 폰은 부모 줄이 이미 같은 곳 링크 */
+                                        {item.children.filter(c => c.href !== item.href || c.label !== item.label).map(c => (   /* [12/29] 묶음 이름과 다른 항목은 전부 보여 준다 */
                                             <Link
                                                 key={c.href}
                                                 href={c.href}

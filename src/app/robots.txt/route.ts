@@ -28,6 +28,8 @@ const COMMON = [
     // (?school= 은 exam 상세의 '다운로드 하러 가기'가 만드는 링크, gad_* 는 광고 유입 파라미터)
     // 네이버 서치어드바이저 'description 중복' 지적 45건이 전부 이 형태였다.
     'Disallow: /?school=',
+    // [12/29] 내신기출 화면(/naesin)의 쿼리 주소(?school= ?q= ?free=) — 본문이 /naesin 과 같은 중복 문서
+    'Disallow: /naesin?',
     'Disallow: /?gad_source=',
     'Disallow: /?gclid=',
     'Disallow: /?utm_',
@@ -80,6 +82,7 @@ export async function GET() {
         'Disallow: /store/*?',
         'Allow: /study/',
         'Disallow: /study/*?',
+        'Allow: /naesin$',                                 // [12/29] 내신기출 목록(홈에서 분리) — 시험지 상세로 가는 링크 경로
         'Allow: /question-bank$',
         'Allow: /teacher$',
         'Allow: /guide$',

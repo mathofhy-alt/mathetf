@@ -274,7 +274,7 @@ export default function MyPage() {
                                         {purchaseTab === 'db' ? <Database size={28} /> : <FileText size={28} />}
                                     </span>
                                     <p>{purchaseTab === 'db' ? '구매한 개인DB 자료가 없습니다.' : '구매한 문항 자료가 없습니다.'}</p>
-                                    <a href="/#catalog" className="rd-btn rd-btn-primary">출제자료 살펴보기</a>
+                                    <a href="/naesin" className="rd-btn rd-btn-primary">출제자료 살펴보기</a>
                                 </div>
                             ) : (
                                 <ul className="rd-my-list">

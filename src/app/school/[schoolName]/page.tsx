@@ -452,7 +452,7 @@ export default async function SchoolPage({ params }: Props) {
                 const detailFile = group.files.find((f: any) => f.file_type === 'PDF' && f.content_type === '해설') || group.files.find((f: any) => f.file_type === 'PDF');
                 return {
                     key: `${loc.key}-${idx}`,
-                    href: detailFile ? `/exam/${detailFile.id}` : `/?school=${encodeURIComponent(schoolName)}`,
+                    href: detailFile ? `/exam/${detailFile.id}` : `/naesin?school=${encodeURIComponent(schoolName)}`,
                     year: group.year,
                     grade: Number(group.grade) || 0,
                     title: `${group.year}년 ${group.grade}학년 ${semLabel} ${group.examType}`,
@@ -540,7 +540,7 @@ export default async function SchoolPage({ params }: Props) {
                         </div>}
                         <div className="rd-x-links">
                             <Link href="/schools" className="rd-link">전국 학교별 기출 보기</Link>
-                            <Link href="/" className="rd-link">전체 기출 보러 가기</Link>
+                            <Link href="/naesin" className="rd-link">전체 기출 보러 가기</Link>
                         </div>
                     </div>
                 </section>

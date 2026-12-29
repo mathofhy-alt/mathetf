@@ -86,7 +86,7 @@ export default async function SubjectHubPage({ params }: Props) {
             <Header />
             <main className="rd-ct-main">
                 <section className="rd-wrap rd-x-top">
-                    <Link href="/" className="rd-x-back"><ChevronLeft size={18} aria-hidden="true" />전체 기출</Link>
+                    <Link href="/naesin" className="rd-x-back"><ChevronLeft size={18} aria-hidden="true" />전체 기출</Link>
                     <h1 className="rd-x-h1 rd-s-h1">
                         {subject} 기출문제
                     </h1>

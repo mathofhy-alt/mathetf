@@ -2802,3 +2802,7 @@ a.rd-rg-name:hover { color: var(--rd-ink); }
   .rd .rd-er-buy { flex-direction: row; align-items: center; gap: 10px; padding: 8px 0 0; border-left: 0; border-top: 1px solid var(--rd-line); }
   .rd .rd-er-seg { flex: 1 1 0; }
 }
+
+/* [12/29 대표] 내신기출을 홈에서 떼어 낸 화면(/naesin) — 소개 영역이 없으니 위 여백과 제목 아래 간격을 줄인다 */
+.rd .rd-catalog-page { padding-top: clamp(20px, 3vw, 36px); min-height: 70vh; }
+.rd .rd-catalog-page .rd-catalog-head { margin-bottom: 20px; }

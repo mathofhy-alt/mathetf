@@ -1,20 +1,6 @@
-import {getHomeExams} from '@/lib/home-catalog';
-import {unpackHomeRow} from '@/lib/data';
-import { createAdminClient } from '@/utils/supabase/server-admin';
-import { packHomeRow } from '@/lib/data';
-import { unstable_cache } from 'next/cache';
 import type { Metadata } from 'next';
 import HomeClient from './HomeClient';
-import { countThisWeekUploads } from '@/lib/home-weekly-uploads';
-import { getSiteStats } from '@/lib/stats';
-
-// 홈 첫 화면 숫자(문항 수·학교 수) — 1시간 캐시, /teacher 와 같은 기준
-//   [10/12] 0 이 나오면(조회 실패) 캐시에 넣지 않는다 — 던지면 unstable_cache 는 저장하지 않고 ISR 은 직전 화면을 그대로 둔다
-const getCachedStats = unstable_cache(async () => {
-    const s = await getSiteStats();
-    if (!s.questionCount) throw new Error('[home] 문항 수 0 — 캐시하지 않음');
-    return { questionCount: s.holdingCount, schoolCount: s.schoolCount, recentCount: s.recentCount };
-}, ['home-site-stats-v3'], { revalidate: 3600 });
+import { loadHomePageData } from '@/lib/home-page-data';
 
 // [PERF] 홈 ISR — 쿠키(auth) 읽기를 클라이언트로 내려 CDN 캐시 히트 확보 (TTFB ~900ms → ~150ms)
 // 업로드·삭제는 revalidatePath로 즉시 반영되므로 주기 재생성은 보험용 1시간이면 충분
@@ -28,38 +14,9 @@ export const metadata: Metadata = {
     alternates: { canonical: '/' },
 };
 
-// Schools data cached for 1 hour (rarely changes)
-const getCachedSchools = unstable_cache(
-    async () => {
-        const supabase = createAdminClient();
-        let allSchoolData: any[] = [];
-        let from = 0;
-        while (true) {
-            const { data, error } = await supabase
-                .from('schools')
-                .select('region, district, name')
-                .range(from, from + 999);
-            if (error || !data || data.length === 0) break;
-            allSchoolData = [...allSchoolData, ...data];
-            if (data.length < 1000) break;
-            from += 1000;
-        }
-        return allSchoolData;
-    },
-    ['schools-data'],
-    { revalidate: 3600 }
-);
-
 export default async function ExamPlatformPage() {
-    const [examData, schoolsRaw, siteStats] = await Promise.all([
-        getHomeExams(),
-        getCachedSchools(),
-        getCachedStats().catch(() => ({ questionCount: 0, schoolCount: 0, recentCount: 0 })),   // 실패하면 숫자 칸을 숨긴다(틀린 숫자보다 낫다)
-    ]);
-    const initialExamCount = new Set(examData.map(unpackHomeRow)
-        .filter(row => row.content_type !== '원본제보')
-        .map(row => `${row.region || ''}-${row.district || ''}-${row.school}-${row.exam_year || new Date().getFullYear()}-${row.grade}-${row.semester}-${row.exam_type}-${row.subject || 'Unknown'}`)).size;
-    const thisWeekUploads = countThisWeekUploads(examData);
+    // [12/29 대표] 기출 목록은 /naesin 으로 옮겼다 — 홈은 소개만 그린다(목록 자료를 내려보내지 않는다).
+    const { initialExamCount, thisWeekUploads, siteStats, schools } = await loadHomePageData();
 
     // [SEO] 홈에 구조화 데이터가 없었다. 사이트 대표 정보(WebSite·Organization)를 명시하고
     // 사이트 내 검색을 SearchAction 으로 알려 검색결과에 검색창이 노출될 여지를 만든다.
@@ -93,11 +50,11 @@ export default async function ExamPlatformPage() {
         <>
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
         <HomeClient
-            initialExamData={examData.slice(0,120)}
+            initialExamData={[]}
             initialExamCount={initialExamCount}
             thisWeekUploads={thisWeekUploads}
             siteStats={siteStats}
-            initialSchoolsRaw={schoolsRaw.filter(s=>new Set(examData.map(row=>unpackHomeRow(row).school)).has(s.name))}
+            initialSchoolsRaw={schools}
         />
         </>
     );

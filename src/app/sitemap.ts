@@ -237,6 +237,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         // 내용이 데이터에서 오는 페이지들 — 실제 데이터 변경 시각을 쓴다.
         const dataDriven: MetadataRoute.Sitemap = [
             { url: BASE, lastModified: latestMaterial, changeFrequency: 'daily', priority: 1.0 },
+            { url: `${BASE}/naesin`, lastModified: latestMaterial, changeFrequency: 'daily', priority: 0.9 },
             { url: `${BASE}/question-bank`, lastModified: latestQuestion, changeFrequency: 'daily', priority: 0.9 },
             { url: `${BASE}/schools`, lastModified: latestMaterial, changeFrequency: 'weekly', priority: 0.7 },
         ];

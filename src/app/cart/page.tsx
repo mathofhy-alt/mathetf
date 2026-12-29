@@ -86,7 +86,7 @@ export default function CartPage() {
                     <span className="rd-cart-empty-icon" aria-hidden="true"><ShoppingCart size={28} /></span>
                     <p className="rd-cart-empty-title">장바구니가 비어있습니다.</p>
                     <p className="rd-cart-empty-text">기출 시험지를 살펴보고 필요한 파일을 골라주세요.</p>
-                    <Link href="/#catalog" className="rd-btn rd-btn-gray rd-cart-empty-btn">출제자료 살펴보기</Link>
+                    <Link href="/naesin" className="rd-btn rd-btn-gray rd-cart-empty-btn">출제자료 살펴보기</Link>
                 </div>
             ) : (
                 <div className="rd-cart-grid">

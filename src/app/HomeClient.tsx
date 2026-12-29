@@ -43,6 +43,7 @@ interface HomeClientProps {
     thisWeekUploads: WeeklyUpload;
     siteStats: { questionCount: number; schoolCount: number; recentCount: number };
     initialSchoolsRaw: any[];
+    view?: 'home' | 'catalog';   // [12/29] home = 소개만, catalog = 내신기출 목록(/naesin)
 }
 
 interface GroupedExam {
@@ -163,7 +164,7 @@ function buildGroupedFiles(packed: any[]): GroupedExam[] {
     return Object.values(groups).sort((a, b) => b.year - a.year || rank(b) - rank(a) || b.date.localeCompare(a.date));
 }
 
-export default function HomeClient({ initialExamData, initialExamCount, thisWeekUploads, siteStats, initialSchoolsRaw }: HomeClientProps) {
+export default function HomeClient({ initialExamData, initialExamCount, thisWeekUploads, siteStats, initialSchoolsRaw, view = 'home' }: HomeClientProps) {
 
     // [SSR·크롤예산 2026-08-26] 예전엔 빈 배열로 시작해 useEffect 에서 채웠다.
     // 그러면 서버 렌더링 시점에 목록이 비어, 구글이 받는 HTML 에 자료도 링크도 한 건도 없었다
@@ -179,7 +180,7 @@ export default function HomeClient({ initialExamData, initialExamCount, thisWeek
     const [catalogState,setCatalogState]=useState<'loading'|'ready'|'error'>('loading');
     // [10/27 대표] 전체 목록 — 예전엔 200개씩 차례로 받아 20페이지 × 1.2초(20초+)를 기다렸다. 첫 페이지가 알려 주는 total 로
     //   나머지 페이지를 6개씩 동시에 받는다. total 이 없으면(옛 서버) 예전처럼 차례로.
-    useEffect(()=>{const c=new AbortController();(async()=>{try{
+    useEffect(()=>{if(view==='home')return;const c=new AbortController();(async()=>{try{
         const get=async(page:number)=>{const r=await fetch(`/api/catalog/home?page=${page}`,{signal:c.signal});const d=await r.json();if(!r.ok||!Array.isArray(d.rows))throw Error();return d;};
         // 한 번에(all=1) — 실패하면 페이지로 나눠 받는다
         let rows:any[]|null=null;
@@ -238,6 +239,16 @@ export default function HomeClient({ initialExamData, initialExamCount, thisWeek
     // (exam 상세의 '다운로드 하러 가기'가 홈 최상단이 아니라 실제 다운로드 목록에 착지하도록)
     useEffect(() => {
         const material = /^#material=([0-9a-f-]{36})$/i.exec(window.location.hash)?.[1];
+        const qs = new URLSearchParams(window.location.search);
+        if (view === 'home') {
+            // 옛 주소(/?school=…, /#material=…, /#catalog)로 들어오면 내신기출 화면으로 넘긴다
+            if (material || qs.get('school') || ['#catalog', '#main-list'].includes(window.location.hash))
+                window.location.replace(`/naesin${qs.get('school') ? `?school=${encodeURIComponent(qs.get('school')!)}` : ''}${material ? window.location.hash : ''}`);
+            return;
+        }
+        // 홈 검색창·「무료 문제 PDF」 단추가 넘겨 준 조건
+        const q0 = qs.get('q'); if (q0) setSearchKeyword(q0);
+        if (qs.get('free') === '1') setFreePdfOnly(true);
         if (material) {
             setTargetMaterialId(material);
             return;
@@ -679,27 +690,15 @@ export default function HomeClient({ initialExamData, initialExamCount, thisWeek
                 onUploadClick={handleUploadClick}
             />
 
+            {/* [12/29 대표] 홈(소개)과 내신기출(검색·내려받기)을 나눴다 — 로고는 홈, 「내신기출」은 /naesin */}
+            {view === 'home' ? <>
             <RdAnnounce />
             {/* [10/12] 첫 화면 팝업 — 원본 시험지 제보(무료 타이핑) 안내 */}
             <ReportPopup />
             <RdHomeHero onSearch={(keyword)=>{
-                setSelectedRegion('');setSelectedDistrict('');setSelectedSchool('');
-                setSelectedGrade('');setSelectedExamScope('');setSelectedYear('');setSelectedSubject('');setFreePdfOnly(false);
-                setSearchKeyword(keyword);setCurrentPage(1);
-                requestAnimationFrame(()=>{
-                    const target=document.getElementById('catalog');
-                    target?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
-                    target?.focus({preventScroll:true});
-                });
+                router.push(`/naesin?q=${encodeURIComponent(keyword)}`);
             }} onFindFreePdf={()=>{
-                setSelectedRegion('');setSelectedDistrict('');setSelectedSchool('');
-                setSelectedGrade('');setSelectedExamScope('');setSelectedYear('');setSelectedSubject('');
-                setSearchKeyword('');setFreePdfOnly(true);setCurrentPage(1);
-                requestAnimationFrame(()=>{
-                    const target=document.getElementById('catalog');
-                    target?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
-                    target?.focus({preventScroll:true});
-                });
+                router.push('/naesin?free=1');
             }} />
             <RdHomeShowcase />
             <RdHomeStats questionCount={siteStats.questionCount} recentCount={siteStats.recentCount} />
@@ -709,11 +708,15 @@ export default function HomeClient({ initialExamData, initialExamCount, thisWeek
 
 
 
-            <section id="catalog" tabIndex={-1} aria-label="전국 학교 기출" className="rd-catalog rd-wrap">
+            <RdHomeMore />
+            <RdHomeFinale />
+            </> : <>
+            <RdAnnounce />
+            <section id="catalog" tabIndex={-1} aria-label="전국 학교 기출" className="rd-catalog rd-catalog-page rd-wrap">
                 <div className="rd-catalog-head">
                     <div>
                         <p className="rd-kicker">학교별 수학 기출 {initialExamCount.toLocaleString()}회차</p>
-                        <h2 className="rd-h2">전국 학교 기출</h2>
+                        <h1 className="rd-h2">전국 학교 기출</h1>
                     </div>
                     <a href="/schools" className="rd-link">학교별로 모아 보기</a>
                 </div>
@@ -833,7 +836,7 @@ export default function HomeClient({ initialExamData, initialExamCount, thisWeek
                             ); }) : (
                                 <div className="rd-empty">
                                     <p>{targetMaterialId && catalogState === 'loading' ? '선택한 회차를 불러오는 중입니다.' : targetMaterialId && catalogState === 'error' ? '자료를 확인하지 못했습니다. 새로고침해 주세요.' : '검색 결과가 없습니다.'}</p>
-                                    {!(targetMaterialId && catalogState === 'loading') && <div className="rd-empty-actions"><a href="/" className="rd-btn rd-btn-gray">전체 자료 보기</a><a href="/guide" className="rd-btn rd-btn-gray">자료 찾는 방법</a></div>}
+                                    {!(targetMaterialId && catalogState === 'loading') && <div className="rd-empty-actions"><a href="/naesin" className="rd-btn rd-btn-gray">전체 자료 보기</a><a href="/guide" className="rd-btn rd-btn-gray">자료 찾는 방법</a></div>}
                                 </div>
                             )}
 
@@ -855,8 +858,8 @@ export default function HomeClient({ initialExamData, initialExamCount, thisWeek
                     </div>
                 </div>
             </section>
-            <RdHomeMore />
-            <RdHomeFinale />
+            </>}
+
 
             <UploadModal
                 isOpen={isUploadModalOpen}

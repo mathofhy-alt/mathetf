@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
             const sb = createClient();
             const { data: { user } } = await sb.auth.getUser();
             if (user) {
-                revalidateTag('home-catalog'); revalidatePath('/');
+                revalidateTag('home-catalog'); revalidatePath('/'); revalidatePath('/naesin');
                 return NextResponse.json({ ok: true, revalidated: ['/'] });
             }
         } catch { }
