@@ -1,6 +1,7 @@
 import {freeAccessLabel} from '@/lib/config';
 import RdAccessPolicy from '@/components/RdAccessPolicy';
 import { getSiteStats } from '@/lib/stats';
+import { countReplacedRecentQuestions } from '@/lib/replaced-recent';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Metadata } from 'next';
@@ -61,7 +62,8 @@ export default async function TeacherLandingPage() {
     // 실데이터 통계 (얇은 페이지 방지 + 신뢰도)
     // 예전엔 여기서 exam_materials 를 .limit(5000) 으로 받아 학교를 셌는데,
     // PostgREST 가 1,000행에서 잘라 120개로 나왔다(실제 121). 세는 일은 lib/stats 로 옮겼다.
-    const { questionCount, holdingCount, recentCount, topSchools } = await getSiteStats();   // 숫자 칸 '보유' = 공개 + 시중교재(10/7), 본문 '기출 문항' = 공개만
+    const [{ questionCount, holdingCount, recentCount: createdRecent, topSchools }, replacedRecent] = await Promise.all([getSiteStats(), countReplacedRecentQuestions()]);
+    const recentCount = createdRecent + replacedRecent;   // [12/30 대표] 교체한 문항도 업로드로 센다   // 숫자 칸 '보유' = 공개 + 시중교재(10/7), 본문 '기출 문항' = 공개만
 
     const jsonLd = [
         {

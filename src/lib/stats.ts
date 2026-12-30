@@ -22,7 +22,7 @@ export const NOT_A_SCHOOL = new Set(['경찰대학교', '사관학교', '전국�
 const PAGE = 1000;
 
 // holdingCount·recentCount: 홈·강사 안내 숫자 칸(10/7). 시중교재(회원 전용, work_status='private')까지 '보유'로 센다(사용자 결정).
-//   recentCount 는 created_at 기준 7일 — 교체 재등록은 id·created_at 유지라 안 섞인다.
+//   recentCount 는 created_at 기준 7일 — 교체 재등록은 id·created_at 유지라 여기엔 안 잡힌다. 화면 숫자엔 replaced-recent.ts 가 교체분을 더한다(12/30).
 //   questionCount 는 그대로 공개(sorted)만 — 검색 화면 등 '지금 찾을 수 있는 문항' 자리에 쓴다.
 export type SiteStats = { questionCount: number; holdingCount: number; schoolCount: number; recentCount: number; topSchools: string[] };
 
