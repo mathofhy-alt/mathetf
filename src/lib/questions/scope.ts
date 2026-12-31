@@ -53,3 +53,27 @@ export function resolveScope(catalog: CatalogDb[], requested: unknown, mockSlug?
     }
     return scopes;
 }
+
+// [12/31] 문항 하나가 범위 규칙에 걸리는지 — SQL 함수 question_bank_candidates / question_bank_scope_ineligible 의 세 갈래와 같은 판정.
+//   ⚠ 그쪽 규칙을 고치면 여기도 같이 고칠 것. (저장 API 가 고른 문항 최대 50개만 확인할 때 쓴다 — 전체 범위를 DB 에서 계산하지 않으려고)
+//   SQL 과 같게: 학년·연도는 글자로 비교, 묶음 규칙(sources)은 학년만 더 본다.
+export function scopeMatcher(rules: ScopeRule[]): (q: { source_db_id?: string | null; school?: string | null; grade?: unknown; year?: unknown; semester?: string | null; subject?: string | null }) => boolean {
+    const bySource = new Map<string, ScopeRule[]>(), bySchool = new Map<string, ScopeRule[]>();
+    const push = (m: Map<string, ScopeRule[]>, k: string, r: ScopeRule) => { const a = m.get(k); if (a) a.push(r); else m.set(k, [r]); };
+    for (const r of rules) {
+        if (r.sources) for (const s of r.sources) push(bySource, s, r);
+        else if (r.school) push(bySchool, r.school, r);
+    }
+    const text = (v: unknown) => v == null ? null : String(v);
+    return q => {
+        const grade = text(q.grade);
+        if (q.source_db_id && (bySource.get(q.source_db_id) || []).some(r => !r.grade || grade === r.grade)) return true;
+        if (!q.school) return false;
+        return (bySchool.get(q.school) || []).some(r =>
+            (!r.grade || grade === r.grade)
+            && (!r.year || text(q.year) === r.year)
+            && (!r.semesters || (q.semester != null && r.semesters.includes(q.semester)))
+            && (!r.semesterPrefix || (q.semester != null && q.semester.startsWith(r.semesterPrefix)))
+            && (!r.subjects || (q.subject != null && r.subjects.includes(q.subject))));
+    };
+}

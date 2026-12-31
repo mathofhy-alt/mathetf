@@ -11,9 +11,9 @@ import { passStatus } from '@/lib/qbPass';
 import { chooseCharge, type PlanCharge } from '@/lib/planAccess';
 import { isNaesin, NAESIN_LOCK_COPY } from '@/lib/questions/naesin';
 import { PLAN_COPY, QB_LIMITS, FREE_TRIAL, naesinRuleOn } from '@/lib/qbPassConfig';
-import { wholeCatalogIneligible, sharedCatalog } from '@/lib/questions/fastScope';
+import { sharedCatalog } from '@/lib/questions/fastScope';
 import { isPersonalDbFree } from '@/lib/config';
-import {resolveScope} from '@/lib/questions/scope';
+import {resolveScope, scopeMatcher} from '@/lib/questions/scope';
 import {uuidPattern} from '@/lib/payments/order';
 import {productionSite} from '@/lib/analytics/server';
 import {validateQuestionXml} from '@/lib/hml-v2/validate';
@@ -35,7 +35,7 @@ const unwrap = <T,>(r: Settled<T>): T => { if (!r.ok) throw r.error; return r.va
 // [12/22] 한글 파일 조립·출처 줄·권한 거르기가 읽는 열만 — select * 는 임베딩 2개(문항당 약 38KB)까지 실어 왔다.
 //   generator.ts 는 id·content_xml·layout_lines, sourceLine.ts 는 question_number·school·year·semester·grade·source_db_id, 이 파일은 fragment_xml·work_status·difficulty 를 읽는다.
 //   ⚠ 조립기·출처 줄이 새 열을 읽게 되면 여기에도 넣을 것.
-const QUESTION_COLS = 'id,content_xml,fragment_xml,work_status,source_db_id,layout_lines,difficulty,question_number,school,year,semester,grade';
+const QUESTION_COLS = 'id,content_xml,fragment_xml,work_status,source_db_id,layout_lines,difficulty,question_number,school,year,semester,grade,subject';   // subject 는 범위 규칙(scopeMatcher)이 읽는다
 
 export async function POST(req: NextRequest) {
     const supabase = createClient();
@@ -204,38 +204,32 @@ export async function POST(req: NextRequest) {
             //   '문항 원본을 불러오지 못했습니다'. 이제 문항만 직접 읽고, 검색과 같은 '범위 밖 문항 목록'(30분 캐시)으로 거른다.
             //   결과 집합은 같다: sorted 이면서 범위 밖이 아닌 문항 + 이 회원이 쓸 수 있는 전용 개인DB 문항.
             //   범위 밖 목록 함수가 없으면(null) 예전 길로 간다.
-            // [12/22] 범위 밖 목록(30분 기억)·문항·그림은 같은 id 목록으로 읽고 서로 기다릴 이유가 없다 → 동시에. 오류 검사 순서는 그대로(문항 → 개수 → 그림).
-            const [ineligibleR, questionsR, imagesR] = await Promise.all([
-                settle(wholeCatalogIneligible(catalog)),
+            // [12/31] 저장이 「전체 범위 계산」(question_bank_scope_ineligible → 실패하면 question_bank_candidates)에 기대고 있어,
+            //   DB 가 바쁜 날(문항 표 자동 청소 중) 둘 다 8초 제한에 걸려 저장이 전부 실패했다(12/31 낮, 한 회원 11번 연속 '문항 원본을 불러오지 못했습니다').
+            //   저장에 필요한 것은 「고른 문항(최대 50개)이 범위 안인가」뿐이다 → 문항만 직접 읽고(0.1초대), 같은 규칙을 여기서 문항별로 따진다.
+            //   규칙은 SQL 함수의 세 갈래와 같다(자료 묶음 / 학교·연도·학기 / 학교) — scopeMatcher. 결과 집합은 같다: sorted 이면서 규칙에 걸리는 문항 + 이 회원이 쓸 수 있는 전용 개인DB 문항.
+            const [questionsR, imagesR] = await Promise.all([
                 settle(admin.from('questions').select(QUESTION_COLS).in('id', ids)),
                 settle(admin.from('question_images').select('*').in('question_id', ids)),
             ]);
-            const ineligible = unwrap(ineligibleR);
             let qData: any[] | null = null, qError: any = null;
-            // [12/22] 예비 길(범위 밖 목록을 못 받았을 때). 범위 규칙(자료 6,946개분)은 여기서만 만든다 — 전에는 저장마다 만들고 버렸다. 부르는 시점의 catalog 를 쓴다.
-            const viaCandidates = async () => {
-                const scope = resolveScope(catalog, catalog.filter(db=>!db.availability).map(db=>db.id));
-                const res = await admin.rpc('question_bank_candidates', {p_scope:scope}).select('*').in('id', ids).returns<any[]>();
-                qData = res.data as any[] | null; qError = res.error;
-            };
-            if (ineligible) {
+            {
                 const res = unwrap(questionsR);
                 qError = res.error;
                 if (!qError) {
                     const rows = (res.data || []) as any[];
                     const okPrivate = new Set((await stripPrivate(rows.filter(r => r.work_status === 'private'))).map(r => r.id));
-                    const pick = (list: string[]) => { const out = new Set(list); return rows.filter(r => (r.work_status === 'sorted' && !out.has(r.id)) || okPrivate.has(r.id)); };
-                    qData = pick(ineligible);
-                    // [12/22] 기억본 자료 목록으로 걸러서 모자라면, 방금 등록된 자료의 문항일 수 있다 → 새 목록으로 한 번 더 확인한다(전에는 늘 새 목록이었다).
+                    const pick = (cat: typeof catalog) => {
+                        const inScope = scopeMatcher(resolveScope(cat, cat.filter(db => !db.availability).map(db => db.id)));
+                        return rows.filter(r => (r.work_status === 'sorted' && inScope(r)) || okPrivate.has(r.id));
+                    };
+                    qData = pick(catalog);
+                    // [12/22] 기억본 자료 목록으로 걸러서 모자라면, 방금 등록된 자료의 문항일 수 있다 → 새 목록으로 한 번 더 확인한다.
                     if (qData.length !== ids.length && !catalogFresh) {
                         catalog = [...await availableCatalog(), ...mine]; catalogFresh = true;
-                        const again = await wholeCatalogIneligible(catalog);
-                        if (again) qData = pick(again);
-                        else await viaCandidates();   // [12/22] 새 목록의 범위 밖 목록을 못 받으면(null) 전처럼 예비 길로 — 모자란 채로 거절하지 않는다
+                        qData = pick(catalog);
                     }
                 }
-            } else {
-                await viaCandidates();
             }
 
             if (qError) { console.error('[SaveAPI] question fetch error', qError.code, qError.message); throw new Error("문항 원본을 불러오지 못했습니다."); }
